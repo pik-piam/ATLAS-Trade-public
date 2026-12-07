@@ -1,0 +1,713 @@
+% Options for packages loaded elsewhere
+\PassOptionsToPackage{unicode}{hyperref}
+\PassOptionsToPackage{hyphens}{url}
+\documentclass[
+]{article}
+\usepackage{xcolor}
+\usepackage{amsmath,amssymb}
+\setcounter{secnumdepth}{-\maxdimen} % remove section numbering
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+  \usepackage{textcomp} % provide euro and other symbols
+\else % if luatex or xetex
+  \usepackage{unicode-math} % this also loads fontspec
+  \defaultfontfeatures{Scale=MatchLowercase}
+  \defaultfontfeatures[\rmfamily]{Ligatures=TeX,Scale=1}
+\fi
+\usepackage{lmodern}
+\ifPDFTeX\else
+  % xetex/luatex font selection
+\fi
+% Use upquote if available, for straight quotes in verbatim environments
+\IfFileExists{upquote.sty}{\usepackage{upquote}}{}
+\IfFileExists{microtype.sty}{% use microtype if available
+  \usepackage[]{microtype}
+  \UseMicrotypeSet[protrusion]{basicmath} % disable protrusion for tt fonts
+}{}
+\makeatletter
+\@ifundefined{KOMAClassName}{% if non-KOMA class
+  \IfFileExists{parskip.sty}{%
+    \usepackage{parskip}
+  }{% else
+    \setlength{\parindent}{0pt}
+    \setlength{\parskip}{6pt plus 2pt minus 1pt}}
+}{% if KOMA class
+  \KOMAoptions{parskip=half}}
+\makeatother
+\usepackage{color}
+\usepackage{fancyvrb}
+\usepackage[left=2.5cm,right=2.5cm,top=2.5cm,bottom=2.5cm]{geometry}
+\usepackage{comment}
+\newcommand{\VerbBar}{|}
+\newcommand{\VERB}{\Verb[commandchars=\\\{\}]}
+\DefineVerbatimEnvironment{Highlighting}{Verbatim}{commandchars=\\\{\}}
+% Add ',fontsize=\small' for more characters per line
+\newenvironment{Shaded}{}{}
+\newcommand{\AlertTok}[1]{\textcolor[rgb]{1.00,0.00,0.00}{\textbf{#1}}}
+\newcommand{\AnnotationTok}[1]{\textcolor[rgb]{0.38,0.63,0.69}{\textbf{\textit{#1}}}}
+\newcommand{\AttributeTok}[1]{\textcolor[rgb]{0.49,0.56,0.16}{#1}}
+\newcommand{\BaseNTok}[1]{\textcolor[rgb]{0.25,0.63,0.44}{#1}}
+\newcommand{\BuiltInTok}[1]{\textcolor[rgb]{0.00,0.50,0.00}{#1}}
+\newcommand{\CharTok}[1]{\textcolor[rgb]{0.25,0.44,0.63}{#1}}
+\newcommand{\CommentTok}[1]{\textcolor[rgb]{0.38,0.63,0.69}{\textit{#1}}}
+\newcommand{\CommentVarTok}[1]{\textcolor[rgb]{0.38,0.63,0.69}{\textbf{\textit{#1}}}}
+\newcommand{\ConstantTok}[1]{\textcolor[rgb]{0.53,0.00,0.00}{#1}}
+\newcommand{\ControlFlowTok}[1]{\textcolor[rgb]{0.00,0.44,0.13}{\textbf{#1}}}
+\newcommand{\DataTypeTok}[1]{\textcolor[rgb]{0.56,0.13,0.00}{#1}}
+\newcommand{\DecValTok}[1]{\textcolor[rgb]{0.25,0.63,0.44}{#1}}
+\newcommand{\DocumentationTok}[1]{\textcolor[rgb]{0.73,0.13,0.13}{\textit{#1}}}
+\newcommand{\ErrorTok}[1]{\textcolor[rgb]{1.00,0.00,0.00}{\textbf{#1}}}
+\newcommand{\ExtensionTok}[1]{#1}
+\newcommand{\FloatTok}[1]{\textcolor[rgb]{0.25,0.63,0.44}{#1}}
+\newcommand{\FunctionTok}[1]{\textcolor[rgb]{0.02,0.16,0.49}{#1}}
+\newcommand{\ImportTok}[1]{\textcolor[rgb]{0.00,0.50,0.00}{\textbf{#1}}}
+\newcommand{\InformationTok}[1]{\textcolor[rgb]{0.38,0.63,0.69}{\textbf{\textit{#1}}}}
+\newcommand{\KeywordTok}[1]{\textcolor[rgb]{0.00,0.44,0.13}{\textbf{#1}}}
+\newcommand{\NormalTok}[1]{#1}
+\newcommand{\OperatorTok}[1]{\textcolor[rgb]{0.40,0.40,0.40}{#1}}
+\newcommand{\OtherTok}[1]{\textcolor[rgb]{0.00,0.44,0.13}{#1}}
+\newcommand{\PreprocessorTok}[1]{\textcolor[rgb]{0.74,0.48,0.00}{#1}}
+\newcommand{\RegionMarkerTok}[1]{#1}
+\newcommand{\SpecialCharTok}[1]{\textcolor[rgb]{0.25,0.44,0.63}{#1}}
+\newcommand{\SpecialStringTok}[1]{\textcolor[rgb]{0.73,0.40,0.53}{#1}}
+\newcommand{\StringTok}[1]{\textcolor[rgb]{0.25,0.44,0.63}{#1}}
+\newcommand{\VariableTok}[1]{\textcolor[rgb]{0.10,0.09,0.49}{#1}}
+\newcommand{\VerbatimStringTok}[1]{\textcolor[rgb]{0.25,0.44,0.63}{#1}}
+\newcommand{\WarningTok}[1]{\textcolor[rgb]{0.38,0.63,0.69}{\textbf{\textit{#1}}}}
+\usepackage{longtable,booktabs,array,pdflscape}
+\newcounter{none} % for unnumbered tables
+\usepackage{calc} % for calculating minipage widths
+% Correct order of tables after \paragraph or \subparagraph
+\usepackage{etoolbox}
+\makeatletter
+\patchcmd\longtable{\par}{\if@noskipsec\mbox{}\fi\par}{}{}
+\makeatother
+% Allow footnotes in longtable head/foot
+\IfFileExists{footnotehyper.sty}{\usepackage{footnotehyper}}{\usepackage{footnote}}
+\makesavenoteenv{longtable}
+\setlength{\emergencystretch}{3em} % prevent overfull lines
+\providecommand{\tightlist}{%
+  \setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+\usepackage{bookmark}
+\IfFileExists{xurl.sty}{\usepackage{xurl}}{} % add URL line breaks if available
+\urlstyle{same}
+\hypersetup{
+  hidelinks,
+  pdfcreator={LaTeX via pandoc}}
+\usepackage{pifont}  % For \ding symbols if you want them
+\fvset{fontsize=\small}
+\hfuzz=10pt
+
+\author{Philip Horster, Xiurong Hu, Philipp Verpoort, and Falko Ueckerdt}
+\date{30 September 2026}
+
+\begin{document}
+
+\setcounter{tocdepth}{2}
+\tableofcontents
+\clearpage
+
+\section{Steel Trade Model Documentation}\label{steel-trade-model-documentation}
+by Philip Horster, Xiurong Hu, Philipp Verpoort, and Falko Ueckerdt
+
+\subsection{Overview}\label{overview}
+
+This document describes the Armington trade model for green-vs-grey steel. The main research objective for this model is to simulate (near-)future green (renewable) 
+and grey (fossil) steel trade under different policy scenarios, with a particular focus on carbon policies. These policy scenarios include: 
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\tightlist
+\item
+  A \textbf{Baseline scenario} without any carbon pricing. 
+\item  
+  A \textbf{EU Carbon Price scenario}, which mirrors the EU ETS and 
+  uses price projections from various sourcesfor it. 
+\item
+  A \textbf{Carbon Border Adjustment scenario}, which mirrors the EU CBAM and 
+  uses the same price projections as the EU carbon price scenario.
+\item 
+  A potential \textbf{Carbon Export Subsidy scenarios}, which would reimburse any carbon price paid on any steel exports a global carbon price to all regions, using the same price projections as the EU carbon price scenario.
+\item 
+  A potential \textbf{Climate Club scenario}, which assess the impact of climate cooperation.
+
+\end{enumerate}
+
+The document focuses with some detail on the model set up (indexes, parameters, variables) the equations (which are written as code in \texttt{core\_equation.py}), the calibration (including data sources) and the scenario analysis.
+
+
+The model solves a Mixed
+Complementarity Problem (MCP) to determine equilibrium prices,
+quantities, and trade flows in the global steel market.
+
+\begin{center}\rule{0.5\linewidth}{0.5pt}\end{center}
+
+\subsection{Model Variants}\label{model-variants}
+
+More generally, the code includes three model formulations. The main model formulation is the focus of this document, while the other two are listed here once for completeness only, and not further elaborated on in the subsequent documentation.
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\tightlist
+\item
+  \textbf{The Armington-CES model with Green/Grey Nesting} \\
+  It includes three CES-levels (listed in order of hierarchy), a domestic-import level, a green-grey level, and for either import vintage (import-grey or import-green) a import-import level.
+  In \texttt{python}, it is the function \texttt{\_solve\_trade\_model\_no\_cet}.
+\item
+  \textbf{Single-technology Armington-CES model (either green or grey)} - Accessed via \texttt{-\/-run-model\ single-res} for a green/renewable (RES) steel model or \texttt{single-fossil} 
+  for a grey/fossil steel model. The python function is \texttt{\_solve\_trade\_model\_no\_cet\_legacy}.
+\item
+  \textbf{Model with Constant Elasticity of Transformation (CET)}
+  Deprecated, as supply is assumed fully exogenous. Python function: \texttt{\_solve\_trade\_model\_cet}.
+
+\end{enumerate}
+
+\begin{center}\rule{0.5\linewidth}{0.5pt}\end{center}
+
+
+\subsection{The Armington-CES structural gravity model with green-vs-grey
+nesting}\label{model-2-armington-ces-with-greengrey-nesting}
+
+This section lists the indexes, parameters, variables and equations for this model.
+
+\subsubsection{Indexes / Subscripts}\label{common-sets-and-aliases}
+
+{\def\LTcaptype{none} % do not increment counter
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.1210}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.3537}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.5122}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Symbol
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Description
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Domain/Records
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot 
+\texttt{i} & Origin region & Model regions, 12 regions (REMIND) (e.g.``CHA'',
+``EUR'', ``USA'')  \\
+\texttt{j} & Destination region & Same as \texttt{i} \\
+\texttt{e}  & Steel types & {[}``fossil'', ``RES''{]} (green vs grey) \\
+\texttt{k}*  & Summation index (denominator) & Same as \texttt{i} \\
+\texttt{f}* & Summation index & Same as \texttt{e} \\
+\end{longtable}
+Note: *Indexes \texttt{k} and \texttt{f} have been used for normalisation in the code. Normalisation is not dedicatedly represented in the equations below to keep them easy-to-read. 
+}
+
+\subsubsection{Domain Conventions}\label{domain-conventions}
+
+\begin{itemize}
+\tightlist
+\item
+  \texttt{{[}i{]}}: Single region (origin)
+\item
+  \texttt{{[}j{]}}: Single region (destination)
+\item
+  \texttt{{[}i,\ e{]}}: Technology and origin
+\item
+  \texttt{{[}j,\ e{]}}: Technology and destination
+\item
+  \texttt{{[}ij{]}}: Bilateral (origin-destination pair)
+\item
+  \texttt{{[}ij,\ e{]}}: Technology-specific bilateral
+\end{itemize}
+
+
+
+\subsubsection{Parameters}\label{parameters}
+
+{\def\LTcaptype{none} % do not increment counter
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.19}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.10}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.09}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.58}}@{}}
+  
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Name
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Symbol
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Domain
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Description
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\texttt{sig\_ces} & \(\sigma^{CES}\) & Scalar & CES substitution
+elasticity between domestic and imported goods \\
+\texttt{theta\_ces} & \(\theta^{CES}_j\) & {[}j{]} & Domestic-import preference share (Armington) \\
+\texttt{sig\_tech\_dom} & \(\sigma^{dom\text{-}e}\) & Scalar & CES
+substitution elasticity between technologies in demand for domestic variety\\
+\texttt{sig\_tech\_imp} & \(\sigma^{imp\text{-}e}\) & Scalar & CES
+substitution elasticity between technologies in demand for import variety\\
+\texttt{beta\_dom} & \(\beta^{dom}_{j,e}\) & {[}j,\ e{]} & Technology preference share (green-vs-grey), within demand for domestic variety\\
+\texttt{beta\_imp} & \(\beta^{imp}_{j,e}\) & {[}j,\ e{]} & Technology preference share (green-vs-grey), within demand for import variety \\
+\texttt{sig\_imp\_e} & \(\sigma^{imp}_e\) & {[}e{]} &
+Technology-specific import substitution elasticity \\
+\texttt{alpha\_imp\_tech} & \(\alpha^{tech}_{ij,e}\) & {[}ij,\ e{]} &
+Per-technology bilateral import preference \\
+\texttt{exp\_scale\_tech} & \(scale_{i,e}\) & {[}i,\ e{]} &
+Per-technology exponential supply scale \\
+\texttt{exp\_rate\_tech} & \(rate_{i,e}\) & {[}i,\ e{]} & Per-technology
+exponential supply rate \\
+\texttt{carbon\_price\_tech} & \(CO2price_{i,e}\) & {[}i,\ e{]} & Per-technology additive carbon price {(}fossil only, RES=0{)} \\
+\texttt{cbam} & \(cbam_{ij,e}\) & {[}ij, \ e{]} & Carbon Border Adjustment
+Mechanism parameter \\
+\texttt{tc} & \(tc_{ij}\) & {[}ij{]} & Ad-valorem trade cost rate between regions {(}freight + applied tariffs{)}, applied as \(p \cdot (1+tc_{ij})\) \\
+\end{longtable}
+}
+
+\clearpage
+
+\subsubsection{Variables}\label{additional-variables}
+
+{\def\LTcaptype{none} % do not increment counter
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.223}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.1233}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.1200}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.12}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.40}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Name
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Symbol
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Domain
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Type
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Description
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+
+{Supply side} \\
+\texttt{psc} & \(psc_{i}\) & {[}i{]} & Positive &
+Composite supply price \\
+\texttt{psc\_e} & \(psc_{i,e}\) & {[}e, i{]} & Positive &
+Technology-specific supply price \\
+\texttt{qsc} & \(qsc_{i}\) & {[}i{]} & Positive &
+Composite supply \\
+\texttt{qsc\_e} & \(qsc_{i,e}\) & {[}e, i{]} & Positive &
+Technology-specific production \\
+\\
+{Demand side} \\
+\textit{Composite} \\
+\texttt{pdc} & \(pdc_{j}\) & {[}j{]} & Positive &
+Composite demand price \\
+\texttt{qdc} & \(qdc_{i}\) & {[}i{]} & Positive &
+Composite demand \\
+\textit{imp-dom nest} \\
+\texttt{pd} & \(pd_{j}\) & {[}j{]} & Positive &
+Demand price of domestic good \\
+\texttt{pm} & \(pm_{j}\) & {[}j{]} & Positive &
+Demand price of imported good \\
+\texttt{qd} & \(qd_{j}\) & {[}j{]} & Positive &
+Demand of domestic (dom.) good \\
+\texttt{qm} & \(qm_{j}\) & {[}j{]} & Positive &
+Demand of imported (imp.) good \\
+\textit{green-grey}\\
+\texttt{pd\_e} & \(pd_{i,e}\) & {[}e, i{]} & Positive &
+Tech.-specific demand price of dom. good \\
+\texttt{pm\_e} & \(pm_{j,e}\) & {[}e, j{]} & Positive &
+Tech.-specific demand price of imp. good\\
+\texttt{qd\_e} & \(qd_{j,e}\) & {[}e, j{]} & Positive &
+Tech.-specific demand of dom. good\\
+\texttt{qm\_e} & \(qm_{j,e}\) & {[}e, j{]} & Positive &
+Tech.-specific demand of imp. good\\
+{Trade flows} \\
+\texttt{q\_ij\_e} & \(q_{ij,e}\) & {[}e, i, j{]} & Positive &
+Technology-specific bilateral trade \\
+\end{longtable}
+}
+
+\subsubsection{Equations}\label{additional-equations}
+
+\paragraph{Per-Technology Supply}\label{per-technology-supply}
+
+\subparagraph{Pluggable Functional Forms:}
+
+Unlike Model 1/3, this model does not assume a single supply-curve shape. Each
+(technology, region) pair is assigned one functional form via
+\texttt{drivers["supply\_curves\_by\_tech"]} -- a plain tagged dict, e.g.\
+\texttt{\{"fossil": \{"CHA": \{"type": "exp", "params": \{...\}\}, ...\}, "RES": \{...\}\}}.
+Regions sharing a technology and a functional form are grouped and solved as one
+vectorized equation, so the model can mix, e.g., an exponential curve for one region
+with a log-linear curve for another within the same technology. The dispatch logic
+and every registered form live in \texttt{src/supply\_curves.py} (the
+\texttt{SupplyCurve} class registry), not hardcoded in \texttt{core\_equation.py}.
+
+Registered forms (letting $q$ denote \texttt{qsc\_e} converted to Mt via
+\texttt{Q\_SCALE}, and $cp$ denote \texttt{carbon\_price\_tech}):
+
+\begin{itemize}
+\item \texttt{exp}: $psc = scale \cdot \exp\!\big(\min(rate \cdot q,\ 10)\big) + cp$
+\item \texttt{power}: $psc = anchor + a \cdot (q^{exponent} - q_{min}^{\,exponent}) + cp$
+\item \texttt{linear} / \texttt{ols}: $psc = intercept + slope \cdot q + cp$
+\item \texttt{log\_linear}: $psc = anchor + a \cdot \ln(q / q_{min}) + b \cdot (q - q_{min}) + cp$
+\item \texttt{elasticity} (stylised fallback, no fitted data required): $qsc = base\_qty \cdot \left(\dfrac{psc - cp}{base\_price}\right)^{\eta}$
+\end{itemize}
+
+\texttt{exp}, \texttt{power}, \texttt{linear}, and \texttt{log\_linear} parameters are
+read from the data-pipeline repo's pre-fitted curve-fit files -- which functional form
+applies to a given region is a decision made upstream, in that pipeline; this model
+only reads and dispatches on it, via \texttt{src/projection.py}'s loaders.
+\texttt{elasticity} curves are never a pipeline output; they are constructed in this
+repo, either as an explicit user choice or as the automatic fallback for any region
+with no fitted curve, calibrated from that region's own base-year price/quantity point
+plus a scalar elasticity.
+
+Every form except \texttt{elasticity} is \emph{price-of-quantity} ($psc$ on the left);
+\texttt{elasticity} is \emph{quantity-of-price}. This orientation only affects which
+side of the equation each form's variable sits on -- market clearing
+(\texttt{eq\_mkt\_qsc\_e}, below) always separately and independently determines
+\texttt{qsc\_e}, so every supply-curve equation here is matched to price
+(\texttt{psc\_e}) in the MCP regardless of a curve's own orientation.
+
+\subparagraph{Market Clearing (Equality):} \verb|eq_mkt_qsc_e[i,e]|
+
+\begin{equation}
+qsc_{i,e} = qd_{i,e} + \sum_{j \ne i} q_{ij, e}
+\end{equation}
+
+\subparagraph{Supply-Price Link:} \verb|eq_psc_pd_e[i,e]|
+
+\begin{equation}
+pd_{i,e} = psc_{i,e}
+\end{equation}
+
+\subparagraph{Aggregate Production:}
+
+\verb|eq_mkt_qsc[i]|
+
+\begin{equation}
+qsc_i = \sum_{e} qsc_{i,e}
+\end{equation}
+
+\paragraph{Per-Technology Demands}\label{per-technology-demand}
+
+\subparagraph{Domestic Demand (across technologies):}
+
+\verb|eq_dom_tech_qty_ces[j,e]|
+
+\begin{equation}
+qd_{j,e} = qd_j \cdot \left( \beta^{dom}_{j,e} \cdot \frac{pd_j}{pd_{j,e}} \right)^{\sigma^{dom}_{e}}
+\end{equation}
+
+\subparagraph{Import Demand (across technologies):}
+
+\verb|eq_imp_tech_qty_ces[j,e]|
+
+\begin{equation}
+qm_{j,e} = qm_j \cdot \left( \beta^{imp}_{j,e} \cdot \frac{pm_j}{pm_{j,e}} \right)^{\sigma^{imp}_{e}}
+\end{equation}
+
+\subparagraph{Domestic Price (across technologies):}
+
+\verb|eq_dom_price_ces[j]|
+
+\begin{equation}
+pd_j = \left( \sum_{e} \beta^{dom}_{j,e} \cdot (pd_{j,e})^{1-\sigma^{dom}_{e}} \right)^{\frac{1}{1-\sigma^{dom}_{e}}}
+\end{equation}
+
+\subparagraph{Import Price (CES across technologies):}
+
+\verb|eq_imp_price_ces[j]|
+
+\begin{equation}
+pm_j = \left( \sum_{e} \beta^{imp}_{j,e} \cdot (pm_{j,e})^{1-\sigma^{imp}_{e}} \right)^{\frac{1}{1-\sigma^{imp}_{e}}}
+\end{equation}
+
+\paragraph{Per-Technology Trade}\label{per-technology-trade}
+
+\subparagraph{Technology Import Price:}
+
+\verb|eq_pm_e_def[j,e]|
+
+\begin{equation}
+pm_{j,e} = \left( \sum_{i \ne j} \alpha^{imp}_{ij,e} \cdot (pd_{i,e} \cdot (1 + tc_{ij}) + cbam_{ij,e})^{1-\sigma^{imp}}  \right)^{\frac{1}{1-\sigma^{imp}}}
+\end{equation}
+
+\subparagraph{Bilateral Trade Flows:}
+
+\verb|eq_qij_dem[ij,e]|
+
+\begin{equation}
+q_{ij,e} = qm_{j,e} \cdot \alpha^{imp}_{ij,e} \cdot (pd_{i,e} \cdot (1 + tc_{ij}) + cbam_{ij,e} )^{-\sigma^{imp}} \quad \text{for} \quad i \ne j
+\end{equation}
+
+
+\begin{center}\rule{0.5\linewidth}{0.5pt}\end{center}
+
+
+\subsection{Calibration Set-up}
+
+In the calibration step, the model is brought to the data to determine the values for 
+the import-domestic preference share (\texttt{theta\_ces}) and the import-import 
+preference share (\texttt{alpha\_imp\_tech}). 
+The exogenous parameters and variables, as well as their data sources, are listed in the following two tables.
+Crucially, all data inputs are historical and, implicitly, fossil steel data. 
+Thus, only a one-technology steel model is calibrated to the data. 
+The resulting calibrated parameters are then used for the two-technology model (green-vs-grey) 
+in the subsequent scenario analysis, as the respective import-domestic and import-import preference shares, 
+the latter being assumed constant across technologies.
+The calibration is done either for a single year (e.g. 2020) or a three-year average (e.g. 2020-2022).
+
+
+
+\subsubsection{Variables}\label{calibration-variables}
+
+{\def\LTcaptype{none} % do not increment counter
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.223}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.1233}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.20}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.40}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Name
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Symbol
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Exogenous or \\ endogenous
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Data (if exog.)
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+
+\texttt{psc} & \(psc_{i}\) & exogenous (exog.) &
+Average export price as reference (CEPII-BACI) \\
+\texttt{qsc} & \(qsc_{i}\) & exog. &
+WorldSteel crude production data \\
+\texttt{q\_ij\_e} & \(q_{ij,e}\) & exog. &
+CEPII-BACI trade data \\
+\texttt{pdc} & \(pdc_{j}\) & endog. & --\\
+\texttt{qdc} & \(qdc_{i}\) & exog. &
+assumed based on production and trade flows \\
+\texttt{pd} & \(pd_{j}\) & exog. &
+same as \texttt{psc} \\
+\texttt{pm} & \(pm_{j}\) & endog. & --\\
+\texttt{qd} & \(qd_{j}\) & exog. & production minus exports \\
+\texttt{qm} & \(qm_{j}\) & exog. & aggregate imports\\
+
+\end{longtable}
+}
+
+\begin{landscape}
+\subsubsection{Parameters}\label{calibration-parameters}
+
+{\def\LTcaptype{none} % do not increment counter
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.155}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.085}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.12}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.38}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.27}}@{}}
+  
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Name
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Symbol
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Exogenous or \\ endogenous
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Data (if exog.)
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Source
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\texttt{sig\_ces} & \(\sigma^{CES}\) & exogenous (exog.) & default value: 2.5 (sensitivities: 2.0-3.0) & from the literature* \\
+\texttt{theta\_ces} & \(\theta^{CES}_j\) & endogenous (endog.) & values between 0.0-1.0  & determined in calibration\\
+\texttt{sig\_tech\_dom} & \(\sigma^{dom\text{-}e}\) & exog. & 
+default value: 3.0 (sensitivities: 2.5-4.0)& from the literature* \\
+\texttt{sig\_tech\_imp} & \(\sigma^{imp\text{-}e}\) & exog. & 
+default value: 3.0 (same as \texttt{sig\_tech\_imp}) & from the literature* \\
+\texttt{beta\_dom} & \(\beta^{dom}_{j,e}\) & exog. & 
+default value for \texttt{beta\_dom\_RES}: 0.5; else based on dri share projections from REMIND (0.0 - 1.0); 
+\texttt{beta\_dom\_fossil} = (1-\texttt{beta\_dom\_RES}) & REMIND Scenario Output\\
+\texttt{beta\_imp} & \(\beta^{imp}_{j,e}\) & exog. & 
+default value: 0.5; same as  \texttt{beta\_dom} & REMIND Scenario Output \\
+\texttt{sig\_imp\_e} & \(\sigma^{imp}_e\) & exog. &
+Technology-specific import substitution elasticity \\
+\texttt{alpha\_imp\_tech} & \(\alpha^{tech}_{ij,e}\) & endog. & values between 0.0-1.0  & determined in calibration\\
+\texttt{exp\_scale\_tech} & \(scale_{i,e}\) & exog. & Per-technology exponential supply scale (for supply curves) & either GSCT (Transition Zero) for grey steel or PyPSA-based for green steel \\
+\texttt{exp\_rate\_tech} & \(rate_{i,e}\) & exog. &  Per-technology
+exponential supply rate (for supply curves) & same as \texttt{exp\_rate\_tech} \\
+\texttt{carbon\_price\_tech} & \(CO2price_{i,e}\) & exog. & Per-technology additive carbon price (fossil only, RES=0) & Future projections built on various sources (esp. EU ETS)\\
+\texttt{cbam} & \(cbam_{ij,e}\) & exog. & carbon tax (named after EU version) & same as \texttt{carbon\_price\_tech}\\
+\texttt{tc} & \(tc_{ij}\) & exog. & Ad-valorem trade cost rate between regions (freight + applied tariffs), applied as \(p \cdot (1+tc_{ij})\) & OECD's ITIC data; CEPII's MAcMap-HS6 data \\
+\end{longtable}
+}
+Note: *Currently, the elasticities upper bound is limited to 3.0, due to unresolved issues with the model. This is a temporary limitation and we are working on resolving these issues in future versions of the model.
+\end{landscape}
+
+
+
+\begin{center}\rule{0.5\linewidth}{0.5pt}\end{center}
+
+\subsubsection{MCP Matching (No-CET with CES
+Nesting)}\label{mcp-matching-no-cet-with-ces-nesting}
+
+{\def\LTcaptype{none} % do not increment counter
+\begin{longtable}[]{@{}lll@{}}
+\toprule\noalign{}
+Equation & Variable & Description \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\texttt{eq\_supply\_exp\_e} & \texttt{psc\_e} & Per-tech supply price \\
+\texttt{eq\_mkt\_qsc\_e} & \texttt{qsc\_e} & Per-tech production \\
+\texttt{eq\_psc\_pd\_e} & \texttt{pd\_e} & Per-tech domestic price \\
+\texttt{eq\_mkt\_qsc} & \texttt{qsc} & Aggregate production \\
+\texttt{eq\_ces\_dom} & \texttt{qd} & Domestic demand (aggregate) \\
+\texttt{eq\_ces\_imp} & \texttt{qm} & Import demand (aggregate) \\
+\texttt{eq\_dom\_tech\_qty\_ces} & \texttt{qd\_e} & Per-tech domestic
+demand \\
+\texttt{eq\_imp\_tech\_qty\_ces} & \texttt{qm\_e} & Per-tech import
+demand \\
+\texttt{eq\_dom\_price\_ces} & \texttt{pd} & Aggregate domestic price \\
+\texttt{eq\_imp\_price\_ces} & \texttt{pm} & Aggregate import price \\
+\texttt{eq\_pdc\_def} & \texttt{pdc} & Composite price \\
+\texttt{eq\_pm\_e\_def} & \texttt{pm\_e} & Per-tech import price \\
+\texttt{eq\_q\_ij\_dem} & \texttt{q\_ij\_e} & Per-tech bilateral flows \\
+\end{longtable}
+}
+
+\begin{center}\rule{0.5\linewidth}{0.5pt}\end{center}
+
+
+\subsection{Output Structure}\label{output-structure}
+
+All models return a dictionary with the following keys:
+
+\subsubsection{Common Outputs (All
+Models)}\label{common-outputs-all-models}
+
+\begin{itemize}
+\tightlist
+\item
+  \texttt{status}: Solver exit status
+\item
+  \texttt{q\_ij}: Bilateral trade flows (DataFrame with columns: i, j,
+  quantity)
+\item
+  \texttt{qsc}: Production by region (DataFrame with columns: i,
+  production)
+\item
+  \texttt{qd}: Domestic demand by region (DataFrame with columns: i,
+  q\_dom)
+\item
+  \texttt{qm}: Import quantity by region (DataFrame with columns: i,
+  q\_imp)
+\item
+  \texttt{qdc}: Total demand by region (DataFrame with columns: i,
+  q\_tot)
+\item
+  \texttt{pd}: Domestic prices (DataFrame with columns: i, price\_dom)
+\item
+  \texttt{pm}: Import prices (DataFrame with columns: i, price\_imp)
+\item
+  \texttt{psc}: Supply prices (DataFrame with columns: i, price\_agg)
+\item
+  \texttt{pdc}: Composite prices (DataFrame with columns: i,
+  price\_comp)
+\item
+  \texttt{alpha\_imp}: Bilateral import shares
+\item
+  \texttt{carbon\_policy}: Dictionary with carbon\_price, cbam\_matrix,
+  and emission\_factors
+\item
+  \texttt{co2\_emissions}: Dictionary with by\_region (MtCO2), global
+  (MtCO2), and unit info
+\end{itemize}
+
+\subsubsection{Green-Grey CES Nest
+Outputs}\label{no-cet-ces-nesting-outputs}
+
+\begin{itemize}
+\tightlist
+\item
+  \texttt{qsc\_e}: Per-technology production (DataFrame with columns: e,
+  region, production\_e)
+\item
+  \texttt{qd\_e}: Per-technology domestic demand (DataFrame with
+  columns: e, region, q\_dom\_e)
+\item
+  \texttt{qm\_e}: Per-technology import demand (DataFrame with columns:
+  e, region, q\_imp\_e)
+\item
+  \texttt{pd\_e}: Per-technology domestic prices (DataFrame with
+  columns: e, region, price\_dom\_e)
+\item
+  \texttt{psc\_e}: Per-technology supply prices (DataFrame with columns:
+  e, region, price\_supply\_e)
+\item
+  \texttt{pm\_e}: Per-technology import prices (DataFrame with columns:
+  e, region, price\_imp\_e)
+\item
+  \texttt{q\_ij\_e}: Per-technology bilateral flows (DataFrame with
+  columns: e, i, j, quantity\_e)
+\item
+  \texttt{alpha\_imp\_tech}: Per-technology bilateral import shares
+\item
+  \texttt{\_tech\_demand\_ratio}: Diagnostic metric (should be
+  \textgreater0.5)
+\item
+  \texttt{imp\_clearing\_residual}: Import clearing residual check
+\end{itemize}
+
+\begin{center}\rule{0.5\linewidth}{0.5pt}\end{center}
+
+\subsection{Normalization, Scaling and Price Units}\label{scaling-and-units}
+
+\subsubsection{Normalisation}\label{normalisation}
+
+\begin{itemize}
+\tightlist
+\item
+  Each CES nest is normalised in order to ensure quantity conversation from one CES nest to the next. To increase readibility of the equations in this document, the normalisation steps have been removed. 
+\end{itemize}
+
+\subsubsection{Scaling}\label{quantity-scaling}
+
+\begin{itemize}
+\tightlist
+\item
+  Internal model quantities are scaled by \texttt{Q\_SCALE\ =\ 1e6}
+  (tonnes). This scaling factor has also been removed from equations for the sake of readability. 
+\end{itemize}
+
+\subsubsection{Price Units}\label{price-units}
+
+\begin{itemize}
+\tightlist
+\item
+  Prices are in EUR per tonne. Scaling has not been applied to prices
+\end{itemize}
+
+\begin{center}\rule{0.5\linewidth}{0.5pt}\end{center}
+
+\end{document}
