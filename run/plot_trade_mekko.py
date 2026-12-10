@@ -45,7 +45,7 @@ Inputs:
 
 Outputs:
   <cache folder>/../trade_mekko/{exports,imports,trade_volume}/
-  (e.g. outputs/<variant>/future/green_grey_scrap/trade_mekko/exports/)
+  (e.g. outputs/output_no_cet/future/green_grey_scrap/trade_mekko/exports/)
 """
 
 import argparse

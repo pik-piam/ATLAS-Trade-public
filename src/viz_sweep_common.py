@@ -260,8 +260,6 @@ def run_command_hint(
         hint += f" --co2-int-src {ms.CO2_INT_SOURCE}"
     if ms.CBAM_BASIS != ms.CBAM_BASIS_DEFAULT:
         hint += f" --cbam-basis {ms.CBAM_BASIS}"
-    if ms.CBAM_IMPORT_WEIGHT > 0:
-        hint += f" --cbam-import-weight {ms.CBAM_IMPORT_WEIGHT:g}"
     return hint
 
 

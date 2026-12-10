@@ -106,17 +106,13 @@ def default_output_dir(input_path: Path, subdir: str = OUTPUT_SUBDIR) -> Path:
     return bundle_dir / subdir
 
 # Maps --run-model (sensitivity mode) to the bundle folder run_future_scenarios.py
-# wrote it to (see that script's module docstring). single-res/single-fossil/
-# single-scrap share one "single_tech" folder, namespaced by cache key. Used to
+# wrote it to (see that script's module docstring). Used to
 # auto-resolve --cache-dir from --run-model alone -- --cache-dir still overrides this
 # when given explicitly. This module's plotting logic itself stays fossil/RES-only
 # (see TECH_ORDER below) regardless of which bundle's cache is read.
 _BUNDLE_FOLDER_BY_RUN_MODEL = {
     "green-grey": "green_grey",
     "green-grey-scrap": "green_grey_scrap",
-    "single-res": "single_tech",
-    "single-fossil": "single_tech",
-    "single-scrap": "single_tech",
 }
 
 
@@ -1732,7 +1728,7 @@ def generate_shuffling_sensitivity_report(
     if base_calib_year is None:
         base_calib_year = str(ms.FUTURE_BASE_CALIB_YEAR)
     global _POLICY_TITLE
-    _POLICY_TITLE = ms.cbam_basis_title(ms.CBAM_BASIS, ms.CBAM_IMPORT_WEIGHT)
+    _POLICY_TITLE = ms.cbam_basis_title(ms.CBAM_BASIS)
 
     specs = build_run_specs(
         cache_dir, run_model=run_model, co2price_mode=co2price_mode, alpha_green=alpha_green,
@@ -1879,7 +1875,7 @@ def main() -> None:
                          help="[sensitivity mode] Which bundle to read (and, via cache-key matching, "
                               "which run_future_scenarios.py run to compare against). Also selects the "
                               "default --cache-dir when that flag isn't given explicitly -- each bundle "
-                              "reads from its own outputs/<variant>/future/<bundle>/cache folder.")
+                              "reads from its own outputs/output_no_cet/future/<bundle>/cache folder.")
     parser.add_argument('--co2price', default='all', choices=['all', 'cbam', 'domestic', 'none'])
     parser.add_argument('--co2price-bound', dest='co2price_bound', default=ms.CARBON_PRICE_BOUND,
                          choices=ms.CARBON_PRICE_BOUNDS,
@@ -1918,10 +1914,6 @@ def main() -> None:
                          help="CBAM basis of the cached runs to read (same as "
                               "run_future_scenarios.py --cbam-basis; default: "
                               f"{ms.CBAM_BASIS_DEFAULT}).")
-    parser.add_argument('--cbam-import-weight', dest='cbam_import_weight', type=float,
-                         default=ms.CBAM_IMPORT_WEIGHT_DEFAULT, metavar='W',
-                         help="Import-average CBAM weight of the cached runs to read (same as "
-                              "run_future_scenarios.py --cbam-import-weight; default: 0).")
     parser.add_argument('--region-set', dest='region_set', choices=ms.REGION_SETS, default=ms.REGION_SET,
                         help="Region set of the cached runs to read (same as run_future_scenarios.py "
                              "--region-set; default: %(default)s). Non-REMIND sensitivity reports default "
@@ -1929,7 +1921,6 @@ def main() -> None:
     args = parser.parse_args()
     ms.CO2_INT_SOURCE = args.co2_int_src  # read by the cache-key builder
     ms.CBAM_BASIS = args.cbam_basis  # read by the cache-key builder
-    ms.CBAM_IMPORT_WEIGHT = args.cbam_import_weight  # read by the cache-key builder
     ms.REGION_SET = args.region_set  # read by the cache-key builder
 
     if args.mode == 'sensitivity':

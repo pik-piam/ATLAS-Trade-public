@@ -15,11 +15,8 @@ What this script does:
 
   Defaults to a --run-model green-grey --green-grey-share-mode single-fossil cache
   (the CES-nest model with RES forced to zero everywhere -- real A_11d supply
-  curves, full unscaled demand). Pass --future-cache to point at a different cache,
-  e.g. one from the older --run-model single-fossil legacy path (BF_BOF_Share-scaled
-  demand, isoelastic supply) -- the aggregate q_ij/qsc/qdc tables this script reads
-  are schema-compatible with both, since a green-grey cache with RES pinned to zero
-  has aggregate totals identical to its fossil-only per-tech totals. Note that this
+  curves, full unscaled demand). Pass --future-cache to point at a different cache.
+  Note that this
   default cache makes the fossil/RES trade split trivial (all fossil, RES == 0) --
   point --future-cache at a real two-tech green-grey run to see a non-trivial split
   (the script warns at runtime if it detects RES is zero everywhere). Technologies
@@ -36,11 +33,11 @@ How to run:
 
 Inputs:
   Future cache:      most recently modified green-grey single-fossil-override cache under
-                      outputs/<variant>/future[_<good>]/green_grey/cache/ for --calib-price-basis
+                      outputs/output_no_cet/future[_<good>]/green_grey/cache/ for --calib-price-basis
                       (default: Option 2, mix_adjusted, '_pb-mixw' caches) and, if given,
                       --region-set, unless --future-cache is given
                       (scenarios_dfs[<matched scenario>].q_ij / .q_ij_e / .qsc / .qdc)
-  Validation cache: outputs/<variant>/<ms.validation_subdir(...)>/full_results_cache*.pkl
+  Validation cache: outputs/output_no_cet/<ms.validation_subdir(...)>/full_results_cache*.pkl
                       (dfs.q_fixed, dfs.qsc_fixed), paired with the future cache via its
                       recorded region_set / good / elasticity_profile (meta), unless
                       --validation-cache, --region-set or --elasticity-profile is given.
@@ -66,7 +63,6 @@ sys.path.insert(0, str(_root))
 
 from config import model_settings as ms
 
-MODEL_VARIANT = ms.MODEL_VARIANT_DEFAULT
 
 # Okabe-Ito colorblind-safe hues, fixed order (imports, exports, production, demand).
 COLOR_IMPORTS = "#0072B2"
@@ -95,7 +91,7 @@ def green_grey_cache_dir(good: str) -> Path:
     """Green-grey cache folder for `good`. Steel stays at the historical future/ path;
     other goods get their own future_<good>/ tree (mirrors run_future_scenarios.py)."""
     future_subdir = "future" if good == "steel" else f"future_{good}"
-    return ms.model_output_root(MODEL_VARIANT) / future_subdir / "green_grey" / "cache"
+    return ms.model_output_root() / future_subdir / "green_grey" / "cache"
 
 
 def _has_price_tag(stem: str, price_tag: str) -> bool:
@@ -331,9 +327,9 @@ def main() -> None:
                              "for goods with supply curves, else unit_value). Ignored when --future-cache is given.")
     parser.add_argument("--price-wedge-path", default=ms.PRICE_WEDGE_PATH_DEFAULT,
                         help="'mix_adjusted' wedge path of the default future cache (default: constant). Ignored when --future-cache is given.")
-    parser.add_argument("--future-cache", default=None, help="Path to a future cache from run_future_scenarios.py. Default: most recently modified green-grey --green-grey-share-mode single-fossil cache under outputs/<variant>/future[_<good>]/green_grey/cache for --calib-price-basis (and --region-set, if given).")
+    parser.add_argument("--future-cache", default=None, help="Path to a future cache from run_future_scenarios.py. Default: most recently modified green-grey --green-grey-share-mode single-fossil cache under outputs/output_no_cet/future[_<good>]/green_grey/cache for --calib-price-basis (and --region-set, if given).")
     parser.add_argument("--future-scenario", default=None, help="Substring to pick a scenario key from the future cache (default: the NO_CO2PRICE key, else the cache's sole key -- e.g. a --co2price none cache, always the case for plastics; also try DOMESTIC_CO2PRICE, CBAM, or the bare PkBudg scenario name, e.g. PkBudg1000).")
-    parser.add_argument("--output", default=None, help="Output PNG path. Default: outputs/<variant>/future[_<good>]/green_grey/total_imports_exports_production_by_region_<scenario><price tag>.png")
+    parser.add_argument("--output", default=None, help="Output PNG path. Default: outputs/output_no_cet/future[_<good>]/green_grey/total_imports_exports_production_by_region_<scenario><price tag>.png")
     args = parser.parse_args()
     # Mirrors run_future_scenarios.py: goods without supply cost curves (plastics) always
     # run at the observed unit value, so their caches carry no price-basis tag.
@@ -370,7 +366,7 @@ def main() -> None:
         region_set = args.region_set or meta.get("region_set") or ms.REGION_SET
         elasticity_profile = args.elasticity_profile or meta.get("elasticity_profile") or "default"
         validation_cache_path = (
-            ms.model_output_root(MODEL_VARIANT)
+            ms.model_output_root()
             / ms.validation_subdir(region_set, elasticity_profile, good=good)
             / ms.validation_cache_filename(region_set)
         )

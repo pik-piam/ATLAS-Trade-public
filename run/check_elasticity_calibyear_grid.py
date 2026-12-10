@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config import model_settings as ms
 from viz_sweep_common import default_calib_year_sweep, resolve_cache_path
 
-CACHE_DIR = ms.model_output_root(ms.MODEL_VARIANT_DEFAULT) / "future" / "green_grey" / "cache"
+CACHE_DIR = ms.model_output_root() / "future" / "green_grey" / "cache"
 OUTPUT_CSV = CACHE_DIR.parent / "policy_sensitivity" / "elasticity_calibyear_grid_status.csv"
 
 RUN_MODEL = "green-grey"

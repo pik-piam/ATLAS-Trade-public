@@ -32,7 +32,7 @@ Output:
       * Final total: Target scenario total emissions (rightmost bar)
 
 Usage:
-    python src/viz_carbon_accounting.py --input outputs/output_cet/future/green_grey/cache/future_results_cache_<key>.pkl
+    python src/viz_carbon_accounting.py --input outputs/output_no_cet/future/green_grey/cache/<cache key>.pkl
 
     Or with default path (most recently modified future_results_cache_*.pkl):
     python src/viz_carbon_accounting.py
@@ -91,16 +91,12 @@ def default_output_dir(input_path: Path, subdir: str = OUTPUT_SUBDIR) -> Path:
     return bundle_dir / subdir
 
 # Maps --run-model to the bundle folder run_future_scenarios.py wrote it to (see that
-# script's module docstring). single-res/single-fossil/single-scrap share one
-# "single_tech" folder, namespaced by cache key. Used to auto-resolve --cache-dir from
+# script's module docstring). Used to auto-resolve --cache-dir from
 # --run-model alone, so switching between tech configurations doesn't require typing
 # out the folder path -- --cache-dir still overrides this when given explicitly.
 _BUNDLE_FOLDER_BY_RUN_MODEL = {
     "green-grey": "green_grey",
     "green-grey-scrap": "green_grey_scrap",
-    "single-res": "single_tech",
-    "single-fossil": "single_tech",
-    "single-scrap": "single_tech",
 }
 
 
@@ -1690,10 +1686,8 @@ def find_default_input_path():
 
     # Prefer a legacy CSV if one is still lying around from an older run.
     possible_paths = [
-        base_dir / "outputs" / "cet" / "future" / "green_grey" / "region_diagnostics.csv",
-        base_dir / "outputs" / "no_cet" / "future" / "green_grey" / "region_diagnostics.csv",
-        base_dir / "outputs" / "cet" / "future" / "green_grey" / "cache" / "region_diagnostics.csv",
-        base_dir / "outputs" / "no_cet" / "future" / "green_grey" / "cache" / "region_diagnostics.csv",
+        base_dir / "outputs" / "output_no_cet" / "future" / "green_grey" / "region_diagnostics.csv",
+        base_dir / "outputs" / "output_no_cet" / "future" / "green_grey" / "cache" / "region_diagnostics.csv",
     ]
     for path in possible_paths:
         if path.exists():
@@ -1701,7 +1695,7 @@ def find_default_input_path():
     for pattern in base_dir.rglob("region_diagnostics.csv"):
         return pattern
 
-    # No CSV anywhere: fall back to the newest pkl cache from any bundle/variant.
+    # No CSV anywhere: fall back to the newest pkl cache from any bundle.
     # future_results_cache_*.pkl filenames no longer carry that prefix (dropped to
     # help keep paths under Windows' 260-char MAX_PATH -- see run_future_scenarios.py's
     # _get_human_cache_key), so scope by directory instead: every bundle writes its
@@ -1770,7 +1764,7 @@ def main():
                          help="[sensitivity mode] Which bundle to read (and, via cache-key matching, "
                               "which run_future_scenarios.py run to compare against). Also selects the "
                               "default --cache-dir when that flag isn't given explicitly -- each bundle "
-                              "reads from its own outputs/<variant>/future/<bundle>/cache folder.")
+                              "reads from its own outputs/output_no_cet/future/<bundle>/cache folder.")
     parser.add_argument('--co2price', default='all', choices=['all', 'cbam', 'domestic', 'none'])
     parser.add_argument('--co2price-bound', dest='co2price_bound', default=ms.CARBON_PRICE_BOUND,
                          choices=ms.CARBON_PRICE_BOUNDS,
@@ -1808,10 +1802,6 @@ def main():
                          help="CBAM basis of the cached runs to read (same as "
                               "run_future_scenarios.py --cbam-basis; default: "
                               f"{ms.CBAM_BASIS_DEFAULT}).")
-    parser.add_argument('--cbam-import-weight', dest='cbam_import_weight', type=float,
-                         default=ms.CBAM_IMPORT_WEIGHT_DEFAULT, metavar='W',
-                         help="Import-average CBAM weight of the cached runs to read (same as "
-                              "run_future_scenarios.py --cbam-import-weight; default: 0).")
     parser.add_argument('--region-set', dest='region_set', choices=ms.REGION_SETS, default=ms.REGION_SET,
                         help="Region set of the cached runs to read (same as run_future_scenarios.py "
                              "--region-set; default: %(default)s). Non-REMIND sensitivity reports default "
@@ -1819,7 +1809,6 @@ def main():
     args = parser.parse_args()
     ms.CO2_INT_SOURCE = args.co2_int_src  # read by the cache-key builder
     ms.CBAM_BASIS = args.cbam_basis  # read by the cache-key builder
-    ms.CBAM_IMPORT_WEIGHT = args.cbam_import_weight  # read by the cache-key builder
     ms.REGION_SET = args.region_set  # read by the cache-key builder
 
     if args.mode == 'sensitivity':
@@ -2256,7 +2245,7 @@ def generate_carbon_waterfall_sensitivity_report(
     if base_calib_year is None:
         base_calib_year = str(ms.FUTURE_BASE_CALIB_YEAR)
     global _POLICY_TITLE
-    _POLICY_TITLE = ms.cbam_basis_title(ms.CBAM_BASIS, ms.CBAM_IMPORT_WEIGHT)
+    _POLICY_TITLE = ms.cbam_basis_title(ms.CBAM_BASIS)
 
     specs = build_run_specs(
         cache_dir, run_model=run_model, co2price_mode=co2price_mode, alpha_green=alpha_green,

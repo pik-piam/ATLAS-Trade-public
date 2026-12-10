@@ -21,6 +21,7 @@ How to run:
 from __future__ import annotations
 
 import argparse
+import os
 import pickle
 import sys
 from pathlib import Path
@@ -39,9 +40,18 @@ import report_tables as rt
 from viz_projection import ALL_REGIONS_ORDER
 
 
+def _long_path(path: Path) -> str:
+    """Windows long-path-safe string for `path`: cache filenames can push the full path past
+    the 260-character MAX_PATH (see run_future_scenarios.py's _long_path)."""
+    resolved = str(Path(path).resolve())
+    if os.name == "nt" and not resolved.startswith("\\\\?\\"):
+        return "\\\\?\\" + resolved
+    return resolved
+
+
 def load_run(cache_path: Path) -> tuple[dict, dict]:
     """Load a saved bundle cache; return (scenarios_dfs, meta)."""
-    with open(cache_path, "rb") as fh:
+    with open(_long_path(cache_path), "rb") as fh:
         data = pickle.load(fh)
     scenarios_dfs = data.get("scenarios_dfs", {})
     if not scenarios_dfs:

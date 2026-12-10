@@ -38,7 +38,7 @@ Inputs:
   recently modified match wins if several exist.
 
 Outputs:
-  <cache folder>/../production_share_mekko/ (e.g. outputs/<variant>/future/green_grey/production_share_mekko/)
+  <cache folder>/../production_share_mekko/ (e.g. outputs/output_no_cet/future/green_grey/production_share_mekko/)
 """
 
 import argparse
@@ -56,7 +56,6 @@ sys.path.insert(0, str(_root))
 
 from config import model_settings as ms
 
-MODEL_VARIANT = ms.MODEL_VARIANT_DEFAULT
 PINNED_REGION = "EUR"
 ROW_LABEL = "ROW"
 
@@ -91,12 +90,18 @@ def _long_path(path: Path) -> str:
 def find_default_cache(run_model: str, year: int) -> Path | None:
     """Most recently modified default-configuration cache for `run_model` and `year`."""
     bundle, prefix = RUN_MODELS[run_model]
-    cache_dir = ms.model_output_root(MODEL_VARIANT) / "future" / bundle / "cache"
+    cache_dir = ms.model_output_root() / "future" / bundle / "cache"
     elas = ms.DEFAULT_ELAS
+    # Default calibration price basis (and wedge settings) and, for the 3-tech model, the
+    # default scrap cap -- the tags run_future_scenarios.py appends for its own defaults.
+    tags = ms.calib_price_key_tag(ms.CALIB_PRICE_BASIS_DEFAULT, ms.PRICE_WEDGE_PATH_DEFAULT,
+                                  False, 1.0, "mean", "mult")
+    if run_model == "green-grey-scrap" and ms.SCRAP_CAP:
+        tags += ms.SCRAP_CAP_KEY_TAG
     pattern = (
         f"{prefix}_all_hist_equal_*_{year}_cal-{str(ms.FUTURE_BASE_CALIB_YEAR)[-2:]}"
         f"_sdom{elas['sigma_dom']:.1f}_simp{elas['sigma_imp']:.1f}_stech{elas['sigma_tech']:.1f}"
-        f"_CO2-MID_steel-iq_{ms.REGION_SET}.pkl"
+        f"_CO2-MID_steel-iq_{ms.REGION_SET}{tags}.pkl"
     )
     candidates = sorted(cache_dir.glob(pattern), key=lambda p: os.stat(_long_path(p)).st_mtime, reverse=True)
     return candidates[0] if candidates else None

@@ -131,7 +131,7 @@ def main() -> None:
     parser.add_argument("--run-model", default="green-grey", choices=sorted(vrs._BUNDLE_FOLDER_BY_RUN_MODEL.keys()),
                          help="Which bundle to read. Also selects the default --cache-dir when that flag "
                               "isn't given explicitly -- each bundle reads from its own "
-                              "outputs/<variant>/future/<bundle>/cache folder.")
+                              "outputs/output_no_cet/future/<bundle>/cache folder.")
     parser.add_argument("--alpha-green", default="historic", choices=["historic", "homogeneous"])
     parser.add_argument("--green-grey-share-mode", default="equal",
                          choices=["equal", "shares", "single-RES", "single-fossil", "single-scrap"])
@@ -159,7 +159,7 @@ def main() -> None:
 
     cache_dir = (
         Path(args.cache_dir) if args.cache_dir
-        else ms.model_output_root(ms.MODEL_VARIANT_DEFAULT) / "future" / vrs._BUNDLE_FOLDER_BY_RUN_MODEL.get(args.run_model, "green_grey") / "cache"
+        else ms.model_output_root() / "future" / vrs._BUNDLE_FOLDER_BY_RUN_MODEL.get(args.run_model, "green_grey") / "cache"
     )
 
     calib_years = default_calib_year_sweep(args.calib_year_start, args.calib_year_end, not args.no_average_years)

@@ -18,15 +18,13 @@ What this script does:
   the stream times that total -- so tile area equals bn EUR. Scenarios side by side on a
   shared bn EUR axis; each panel's title also gives net revenue (ETS + CBAM - rebate).
   Under the REMIND carbon-price file only EUR carries a CO2 price, so ETS revenue is EUR's
-  own, CBAM is charged on EUR's imports and the rebate is paid on EUR's exports -- plus
-  those of any --coalition members the run recorded in its meta, which share EUR's price.
+  own, CBAM is charged on EUR's imports and the rebate is paid on EUR's exports.
 
   The per-flow rates are rebuilt with src/policy.py's compute_carbon_policy() from the
   cache's meta (carbon-price bound, export-subsidy pct, grey-supply source -> Steel-IQ
   emission factors, as in src/projection.py) and the scenario's flags (suffix _CBAM ->
-  CBAM on, _EXPORTSUBSIDY -> rebate on), the same policy the solve used; the money
-  accounting matches src/club/club_payoff.py (domestic_tax_component, cbam_revenue,
-  subsidy_outlay). RES carries no carbon price, CBAM or rebate. Region colors, legend and
+  CBAM on, _EXPORTSUBSIDY -> rebate on), the same policy the solve used. RES carries no
+  carbon price, CBAM or rebate. Region colors, legend and
   tile labels come from run/plot_trade_mekko.py; tiles under 2% of the panel's gross
   total get no number.
 
@@ -97,9 +95,7 @@ def emission_factors(meta: dict) -> tuple[dict | None, dict | None]:
     if meta.get("co2_int_source", ms.CO2_INT_SOURCE) != "steel-iq":
         return None, None
     region_set = meta.get("region_set", ms.REGION_SET)
-    scenario = ms.steel_iq_co2_scenario(
-        ms.resolve_grey_supply_scenario(meta.get("grey_supply_source", ms.GREY_SUPPLY_SOURCE_DEFAULT))
-    )
+    scenario = ms.resolve_co2_scenario(meta.get("grey_supply_source") or ms.GREY_SUPPLY_SOURCE_DEFAULT)
     include_scrap = meta.get("run_model") == "green-grey-scrap"
     grey_ef = load_steel_iq_emission_factors(ms.resolve_grey_route_group(include_scrap), region_set, scenario)
     scrap_ef = load_steel_iq_emission_factors("scrap_eaf", region_set, scenario) if include_scrap else None
@@ -120,7 +116,6 @@ def carbon_flows(scenario_dfs: dict, key: str, year: int, meta: dict, efs: tuple
         "export_subsidy_pct": meta.get("export_subsidy_pct", 1.0),
         "carbon_price_bound": meta.get("carbon_price_bound"),
         "region_set": meta.get("region_set", ms.REGION_SET),
-        "coalition": meta.get("coalition") or [],
     }
     if grey_ef:
         drivers["emission_factor"] = grey_ef

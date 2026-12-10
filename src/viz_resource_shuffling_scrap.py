@@ -1929,10 +1929,6 @@ def main() -> None:
                          help="CBAM basis of the cached runs to read (same as "
                               "run_future_scenarios.py --cbam-basis; default: "
                               f"{ms.CBAM_BASIS_DEFAULT}).")
-    parser.add_argument('--cbam-import-weight', dest='cbam_import_weight', type=float,
-                         default=ms.CBAM_IMPORT_WEIGHT_DEFAULT, metavar='W',
-                         help="Import-average CBAM weight of the cached runs to read (same as "
-                              "run_future_scenarios.py --cbam-import-weight; default: 0).")
     parser.add_argument('--region-set', dest='region_set', choices=ms.REGION_SETS, default=ms.REGION_SET,
                         help="Region set of the cached runs to read (same as run_future_scenarios.py "
                              "--region-set; default: %(default)s). Non-REMIND sensitivity reports default "
@@ -1940,7 +1936,6 @@ def main() -> None:
     args = parser.parse_args()
     ms.CO2_INT_SOURCE = args.co2_int_src  # read by the cache-key builder
     ms.CBAM_BASIS = args.cbam_basis  # read by the cache-key builder
-    ms.CBAM_IMPORT_WEIGHT = args.cbam_import_weight  # read by the cache-key builder
     ms.REGION_SET = args.region_set  # read by the cache-key builder
 
     if args.mode == 'sensitivity':

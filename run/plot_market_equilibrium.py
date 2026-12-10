@@ -671,12 +671,18 @@ def _points_row(region, t, market, panel, ge, alt_tag="pe_noco2"):
 def find_cache(run_model: str, year: int) -> Path | None:
     """Most recent default-configuration cache (CO2-MID, default elasticities) for the run."""
     bundle, prefix = RUN_MODELS[run_model]
-    cache_dir = ms.model_output_root(ms.MODEL_VARIANT_DEFAULT) / "future" / bundle / "cache"
+    cache_dir = ms.model_output_root() / "future" / bundle / "cache"
     elas = ms.DEFAULT_ELAS
+    # Default calibration price basis (and wedge settings) and, for the 3-tech model, the
+    # default scrap cap -- the tags run_future_scenarios.py appends for its own defaults.
+    tags = ms.calib_price_key_tag(ms.CALIB_PRICE_BASIS_DEFAULT, ms.PRICE_WEDGE_PATH_DEFAULT,
+                                  False, 1.0, "mean", "mult")
+    if run_model == "green-grey-scrap" and ms.SCRAP_CAP:
+        tags += ms.SCRAP_CAP_KEY_TAG
     pattern = (
         f"{prefix}_all_hist_equal_*_{year}_cal-{str(ms.FUTURE_BASE_CALIB_YEAR)[-2:]}"
         f"_sdom{elas['sigma_dom']:.1f}_simp{elas['sigma_imp']:.1f}_stech{elas['sigma_tech']:.1f}"
-        f"_CO2-MID_steel-iq_{ms.REGION_SET}.pkl"
+        f"_CO2-MID_steel-iq_{ms.REGION_SET}{tags}.pkl"
     )
     candidates = sorted(cache_dir.glob(pattern), key=lambda p: os.stat(_long_path(p)).st_mtime, reverse=True)
     return candidates[0] if candidates else None
@@ -684,7 +690,7 @@ def find_cache(run_model: str, year: int) -> Path | None:
 
 def _calibration_base_levels(meta: dict, regions: list[str], raw) -> dict:
     """Base-year levels (PD0, QSC0, ...) of the calibration the cached run started from."""
-    from run_future_scenarios import LEVELS_IDX, MODEL_VARIANT, _load_calibration
+    from run_future_scenarios import LEVELS_IDX, _load_calibration
 
     region_set = meta.get("region_set", ms.REGION_SET)
     _, _, params = _load_calibration(meta.get("elasticity_profile", "default"), str(meta["calib_year"]), region_set)
@@ -692,7 +698,7 @@ def _calibration_base_levels(meta: dict, regions: list[str], raw) -> dict:
     if basis != "unit_value":
         params = calib_prices.recalibrate(
             basis, calib_year=int(meta["calib_year"]), region_set=region_set, regions=regions,
-            elasticities=meta["elasticities"], variant=MODEL_VARIANT, grey_fits=raw.grey_exp_curve_fits,
+            elasticities=meta["elasticities"], grey_fits=raw.grey_exp_curve_fits,
         ).params
     return params[LEVELS_IDX]
 
@@ -728,10 +734,12 @@ def rebuild_supply_drivers(meta: dict, regions: list[str], year: int) -> dict:
                         eta_fallback=meta["elasticities"].get("eta_s"))
     if meta.get("price_wedge"):
         # "mix_adjusted" calibration price basis: the run scaled every technology's curve of
-        # region i by Gamma_i(year) (see run_future_scenarios.py), so do the same here.
+        # region i by Gamma_i(year) -- or shifted it by (Gamma_i(year) - 1) * c_i with
+        # --wedge-form add (see run_future_scenarios.py), so do the same here.
         wedge = calib_prices.wedge_for_year(meta["price_wedge"], year, int(meta["calib_year"]),
                                             meta.get("price_wedge_path", "constant"))
-        drivers = calib_prices.apply_price_wedge(drivers, wedge)
+        drivers = calib_prices.apply_price_wedge(drivers, wedge, cost=meta.get("price_wedge_cost"),
+                                                 form=meta.get("price_wedge_form") or "mult")
     return drivers
 
 

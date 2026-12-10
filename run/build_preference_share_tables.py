@@ -22,6 +22,7 @@ matrix per technology, pulled from that cache's `scenarios_dfs`.
 from __future__ import annotations
 
 import argparse
+import os
 import pickle
 import sys
 from pathlib import Path
@@ -74,16 +75,27 @@ def theta_table(yearly_params: dict, regions: list[str], years: list[int]) -> pd
     return table
 
 
+def _long_path(path: Path) -> str:
+    """Windows long-path-safe string for `path` (cache filenames can exceed MAX_PATH)."""
+    resolved = str(Path(path).resolve())
+    if os.name == "nt" and not resolved.startswith("\\\\?\\"):
+        return "\\\\?\\" + resolved
+    return resolved
+
+
 def find_default_green_grey_cache(calib_year: str) -> Path | None:
-    """Most recently modified cache tagged `calib-{calib_year}_elas-default` under
-    GREEN_GREY_CACHE_DIR, if any -- the un-swept baseline elasticity profile for that
-    calibration year, as opposed to the many elasticity-sensitivity-sweep variants also
-    tagged with the same calib year."""
+    """Most recently modified green-grey cache for `calib_year` at the default elasticities
+    (cache-key segment `cal-<yy>_sdom.._simp.._stech..`), if any -- the un-swept baseline
+    profile for that calibration year, as opposed to the elasticity-sensitivity variants."""
     if not GREEN_GREY_CACHE_DIR.exists():
         return None
+    elas = ms.DEFAULT_ELAS
+    cal = str(calib_year)[-2:] if str(calib_year).isdigit() else str(calib_year)
+    pattern = (f"green-grey_*_cal-{cal}_sdom{elas['sigma_dom']:.1f}_simp{elas['sigma_imp']:.1f}"
+               f"_stech{elas['sigma_tech']:.1f}_*.pkl")
     candidates = sorted(
-        GREEN_GREY_CACHE_DIR.glob(f"future_results_cache_green-grey_*calib-{calib_year}_elas-default.pkl"),
-        key=lambda p: p.stat().st_mtime,
+        GREEN_GREY_CACHE_DIR.glob(pattern),
+        key=lambda p: os.stat(_long_path(p)).st_mtime,
         reverse=True,
     )
     return candidates[0] if candidates else None
@@ -93,7 +105,7 @@ def load_green_grey_alpha_tech(cache_path: Path, scenario: str | None = None) ->
     """alpha_imp_tech (columns e, i, j, alpha, year) for one scenario in a green-grey future
     cache. This is a calibration parameter, not a policy outcome, so it is identical across
     the CO2-price policy scenarios within a given cache -- any one scenario is representative."""
-    with open(cache_path, "rb") as fh:
+    with open(_long_path(cache_path), "rb") as fh:
         cache = pickle.load(fh)
     scenarios_dfs = cache.get("scenarios_dfs", {})
     if not scenarios_dfs:
@@ -155,7 +167,6 @@ def render_green_grey_title_page(
 def render_title_page(
     pdf: PdfPages,
     cache_path: Path,
-    variant: str,
     years: list[int],
     regions: list[str],
     missing_years: list[int],
@@ -164,7 +175,6 @@ def render_title_page(
     fig.text(0.5, 0.85, "Preference Share Tables", ha="center", fontsize=20, weight="bold")
     lines = [
         f"Source cache: {cache_path}",
-        f"Model variant: {variant}",
         f"Years: {years[0]}-{years[-1]}" + (f"  (missing from cache: {missing_years})" if missing_years else ""),
         f"Regions ({len(regions)}): {', '.join(regions)}",
         "",
@@ -187,7 +197,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Build PDF tables of calibrated preference shares (alpha, theta_ces) across calibration years."
     )
-    parser.add_argument("--variant", choices=["cet", "no_cet"], default="no_cet")
     parser.add_argument("--cache", default=None, help="Path to a full_results_cache.pkl from run_history_validation.py.")
     parser.add_argument("--year-start", type=int, default=ms.VALID_YEAR_MIN)
     parser.add_argument("--year-end", type=int, default=ms.VALID_YEAR_MAX)
@@ -205,15 +214,15 @@ def main() -> None:
     parser.add_argument("--skip-green-grey", action="store_true", help="Omit the technology-level (green-grey) section entirely.")
     args = parser.parse_args()
 
-    cache_path = Path(args.cache) if args.cache else ms.model_output_root(args.variant) / "validation" / "full_results_cache.pkl"
+    cache_path = Path(args.cache) if args.cache else ms.model_output_root() / "validation" / "full_results_cache.pkl"
     if not cache_path.exists():
         raise FileNotFoundError(
-            f"{cache_path} not found. Run `run_history_validation.py --variant {args.variant}` first."
+            f"{cache_path} not found. Run `run_history_validation.py` first."
         )
     output_pdf = (
         Path(args.output_pdf)
         if args.output_pdf
-        else ms.model_output_root(args.variant) / "validation" / f"preference_share_tables_{args.year_start}-{args.year_end}.pdf"
+        else ms.model_output_root() / "validation" / f"preference_share_tables_{args.year_start}-{args.year_end}.pdf"
     )
     output_pdf.parent.mkdir(parents=True, exist_ok=True)
 
@@ -238,7 +247,7 @@ def main() -> None:
         )
 
     with PdfPages(output_pdf) as pdf:
-        render_title_page(pdf, cache_path, args.variant, years, regions, missing_years)
+        render_title_page(pdf, cache_path, years, regions, missing_years)
 
         theta = theta_table(yearly_params, regions, years)
         rt.render_table_page(
