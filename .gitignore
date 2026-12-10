@@ -19,6 +19,7 @@ outputs/latex/
 
 #inputs
 data/raw_data/
+data/model_inputs/
 helper/
 
 # Distribution / packaging
