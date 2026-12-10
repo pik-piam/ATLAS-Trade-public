@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "ATLAS-Trade (public)"
+type: software
+authors:
+  - given-names: Xiurong
+    family-names: Hu
+  - given-names: Philip
+    family-names: Horster
+  - given-names: Leonie
+    family-names: Schweiger
+  - given-names: Falko
+    family-names: Ueckerdt
+  - given-names: Philipp
+    family-names: Verpoort
+
+repository-code: "https://github.com/pik-piam/ATLAS-Trade-public"
+license: MIT
+version: 0.0.1
