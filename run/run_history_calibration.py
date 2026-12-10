@@ -2,14 +2,14 @@
 Calibrate the ATLAS trade model from CALIB_YEAR_MIN to CALIB_YEAR_MAX.
 Runs on the good selected with --good (steel or plastics).
 ================================================================================
-Runs BOTH model variants (no_cet and cet) on the same input data and saves
-calibrated parameter plots for each. The outputs are used for cross-variant
-comparison and as a visual check on parameter stability over time.
+Calibrates the Armington-CES share parameters for every year (and their rolling
+average) and saves parameter plots, as a visual check on parameter stability
+over time. The calibration that future runs use is stored by
+run_history_validation.py; this script only plots it.
 
-Outputs (per variant):
-  outputs/<variant>/calibration/   — yearly and averaged parameter plots
-                                     (calibration_<good>/ for a non-steel good)
-  outputs/comparison/              — side-by-side no_cet vs cet θ_CES plot
+Outputs:
+  outputs/output_no_cet/calibration[_<region set>][_<good>]/ — yearly and averaged
+                                                              parameter plots
 """
 
 import argparse
@@ -25,7 +25,7 @@ sys.path.insert(0, str(_root / "src"))
 from config import definitions as defs
 from config import model_settings as ms
 from processing import load_and_process_data
-from variants import resolve_variant
+import parameters
 import viz_calibration as vzc
 
 # =============================================================
@@ -59,52 +59,6 @@ YEAR_MIN = ms.CALIB_YEAR_MIN
 YEAR_MAX = ms.CALIB_YEAR_MAX
 AVG_WIN = ms.AVG_WIN                  # rolling window for smoothing calibrated params
 ELAS = ms.elasticities_for(GOOD)      # copy so local mutations don't affect ms
-
-
-def _run_variant_calibration(
-    variant_name: str,
-    variant,
-    data_dict: dict,
-    years: list[int],
-    regions_ordered: list[str],
-    colors,
-):
-    print(f"\n{'='*60}")
-    print(f"Running {variant_name} calibration ({YEAR_MIN}–{YEAR_MAX})...")
-    print(f"{'='*60}")
-
-    output_subdir = "calibration" if REGION_SET == "REMIND" else f"calibration_{REGION_SET}"
-    if GOOD != "steel":
-        output_subdir = f"{output_subdir}_{GOOD}"
-    output_dir = ms.model_output_root(variant_name) / output_subdir
-    os.makedirs(output_dir, exist_ok=True)
-
-    yearly_params, averaged_params, summary = variant.compute_yearly_params_and_avg(
-        data_dict, years, elasticities=ELAS, avg_window=AVG_WIN
-    )
-
-    print(f"{variant_name} calibration complete.")
-    print(summary.to_string(index=False))
-
-    print(f"\nSaving {variant_name} plots to {output_dir} ...")
-    variant.plot_regional_parameters_comparison(
-        yearly_params, averaged_params, years, data_dict, output_dir=str(output_dir)
-    )
-    vzc.save_summary_plots(
-        yearly_params,
-        averaged_params,
-        years,
-        regions_ordered,
-        colors,
-        output_dir=output_dir,
-        label=variant_name,
-        trade_category=TRADE_CATEGORY,
-        prod_category=PROD_CATEGORY,
-        year_min=YEAR_MIN,
-        data_dict=data_dict,
-    )
-
-    return yearly_params, averaged_params, summary, output_dir
 
 
 # =============================================================
@@ -144,57 +98,39 @@ colors = vzc.build_region_colors(regions_ordered)
 
 
 # =============================================================
-# STEP 2a — no_cet CALIBRATION
+# STEP 2 — CALIBRATION
 # =============================================================
-variant_no_cet = resolve_variant("no_cet")
-variant_cet    = resolve_variant("cet")
+print(f"\n{'='*60}")
+print(f"Running calibration ({YEAR_MIN}–{YEAR_MAX})...")
+print(f"{'='*60}")
 
-yp_nc, ap_nc, summ_nc, _ = _run_variant_calibration(
-    "no_cet",
-    variant_no_cet,
-    data_dict,
-    years,
-    regions_ordered,
-    colors,
-)
+output_subdir = "calibration" if REGION_SET == "REMIND" else f"calibration_{REGION_SET}"
+if GOOD != "steel":
+    output_subdir = f"{output_subdir}_{GOOD}"
+output_dir = ms.model_output_root() / output_subdir
+os.makedirs(output_dir, exist_ok=True)
 
-# =============================================================
-# STEP 2b — cet CALIBRATION
-# =============================================================
-yp_ct, ap_ct, summ_ct, out_cet = _run_variant_calibration(
-    "cet",
-    variant_cet,
-    data_dict,
-    years,
-    regions_ordered,
-    colors,
+yearly_params, averaged_params, summary = parameters.compute_yearly_params_and_avg(
+    data_dict, years, elasticities=ELAS, avg_window=AVG_WIN
 )
-vzc.save_cet_theta_plot(
-    yp_ct,
-    ap_ct,
+print("Calibration complete.")
+print(summary.to_string(index=False))
+
+print(f"\nSaving plots to {output_dir} ...")
+parameters.plot_regional_parameters_comparison(
+    yearly_params, averaged_params, years, data_dict, output_dir=str(output_dir)
+)
+vzc.save_summary_plots(
+    yearly_params,
+    averaged_params,
     years,
     regions_ordered,
     colors,
-    output_dir=out_cet,
+    output_dir=output_dir,
     trade_category=TRADE_CATEGORY,
     prod_category=PROD_CATEGORY,
     year_min=YEAR_MIN,
-)
-
-# =============================================================
-# STEP 3 — COMPARISON PLOT (no_cet vs cet — θ_CES mean)
-# =============================================================
-print("\nSaving comparison plot (no_cet vs cet)...")
-comp_path = vzc.save_comparison_plot(
-    yp_nc=yp_nc,
-    ap_nc=ap_nc,
-    yp_ct=yp_ct,
-    ap_ct=ap_ct,
-    years=years,
-    trade_category=TRADE_CATEGORY,
-    prod_category=PROD_CATEGORY,
-    year_min=YEAR_MIN,
-    output_root=ms.OUTPUTS_DIR,
+    data_dict=data_dict,
 )
 
 # =============================================================

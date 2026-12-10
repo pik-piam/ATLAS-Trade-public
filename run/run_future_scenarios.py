@@ -1,106 +1,56 @@
 """
-run_future_scenarios.py — Steel Trade Model: Future Projections
+run_future_scenarios.py — ATLAS Trade Model: Future Projections
 ====================================================================
 
-Driver for future projection runs. This script supports three logical
-bundles and three execution stages so you can avoid re-running expensive
-steps when not needed:
+Driver for future projection runs of the green/grey steel (or plastics) trade model.
 
 Bundles (select with `--run-model`):
-    - green-grey       : the 2-tech (fossil vs RES) model runs; grey's supply curve is
+    - green-grey       : the 2-tech (fossil vs RES) model (default); grey's supply curve is
                          the "combined" route group (scrap-EAF cost folded into fossil's)
-    - green-grey-scrap : the 3-tech (fossil vs RES vs scrap) model runs; grey switches to
-                         the "fossil_unabated" route group, scrap gets its own curve.
-                         Not included in "both"/"all" -- select explicitly.
-    - single-res       : single-technology legacy run for RES (HBI)
-    - single-fossil    : single-technology legacy run for fossil/grey
-    - single-scrap     : single-technology legacy run for scrap-EAF. Not included in
-                         "both"/"all" -- select explicitly.
-    - both             : run green-grey + single-res + single-fossil (default; historical
-                         scope, unchanged by the addition of scrap)
+    - green-grey-scrap : the 3-tech (fossil vs RES vs scrap) model; grey switches to the
+                         "fossil_unabated" route group, scrap gets its own curve and the
+                         global scrap cap (--no-scrap-cap to drop it)
 
-Each bundle writes to its own outputs/<variant>/future/<bundle>/ folder (single-res/
-single-fossil/single-scrap all share one "single_tech" folder, namespaced by cache key),
-so running this script once per --run-model value accumulates every configuration's
-results side by side rather than overwriting the previous one.
+`--green-grey-share-mode single-fossil` / `single-RES` / `single-scrap` collapses the CES
+nest to one technology everywhere (used for plastics, and for the MIC3 steel runs).
 
-Stages (select with flags; when omitted default is to run all stages):
-    - --model       : run the model and produce per-variable tables (cache)
-    - --sensitivity : run the model + sensitivity sweeps (applies to green-grey only)
-    - --viz         : only generate figures from an existing saved bundle
-    - --all         : run model, sensitivity and visualization (same as no flags)
+Each bundle writes to its own outputs/output_no_cet/future/<bundle>/ folder (plastics:
+future_plastics/), with one cache file per configuration (see _get_human_cache_key), so
+runs with different options accumulate side by side.
 
-Carbon Pricing (select with --co2price):
-    - --co2price all     : run all three configurations (none, domestic, cbam) (default)
-    - --co2price cbam    : run with CBAM and CO2 price only
-    - --co2price domestic : run with domestic CO2 price only
-    - --co2price none     : run with no CO2 price
+Stages (select with flags; when omitted, both run):
+    - --model : run the model and write the cache
+    - --viz   : draw the figures (from this run, or alone from an existing cache)
+    - --all   : model and figures (same as no flag)
 
-Export Subsidy (optional):
-    - --export-subsidy     : Enable export subsidy for fossil steel from regions with CO2 pricing
-    - --export-subsidy-pct : Percentage of carbon price to use as export subsidy (default: 1.0 = 100%)
-
-Single-Tech Full Demand (optional; single-res/single-fossil/single-scrap only):
-    - --single-tech-full-demand : use the full, unscaled A_6b fabrication demand as the
-                                  selected technology's demand driver instead of A_5b's
-                                  share-scaled value (i.e. treat its share as 1.0
-                                  everywhere). Unrelated to --green-grey-share-mode.
-
-PKBudg Scenario Selection (select with --scenario-PkBudg):
-    - --scenario-PkBudg 650    : run only PkBudg650 scenario
-    - --scenario-PkBudg 1000   : run only PkBudg1000 scenario (default)
-    - --scenario-PkBudg both   : run both PkBudg650 and PkBudg1000 scenarios
+Carbon pricing (select with --co2price):
+    - all      : run none, domestic and cbam (default)
+    - cbam     : CBAM with CO2 price only
+    - domestic : domestic CO2 price only
+    - none     : no CO2 price
 
 Examples
-    # Run only the green-grey model (no sensitivity, no figures):
+    # 2-tech steel model, model only:
     python run/run_future_scenarios.py --run-model green-grey --model
 
-    # Run green-grey model and sensitivity sweeps:
-    python run/run_future_scenarios.py --run-model green-grey --sensitivity
+    # MIC3 steel run (fossil only, EUR costs shifted by the MIC3 policy track):
+    python run/run_future_scenarios.py --green-grey-share-mode single-fossil \
+        --grey-supply-source steel_iq-mic3_policy --model
 
-    # Generate visualization only from previously saved green-grey bundle:
+    # Plastics (REMIND regions, no CO2 price; defaults to single-fossil):
+    python run/run_future_scenarios.py --good plastics --region-set REMIND --co2price none --model
+
+    # 3-tech model with export rebate:
+    python run/run_future_scenarios.py --run-model green-grey-scrap --model --export-subsidy
+
+    # Redraw figures from an existing cache:
     python run/run_future_scenarios.py --run-model green-grey --viz
 
-    # Run only the single-RES legacy model and produce figures:
-    python run/run_future_scenarios.py --run-model single-res --all
-
-    # Run single-fossil using full fabrication demand instead of A_5b's BF_BOF_Share:
-    python run/run_future_scenarios.py --run-model single-fossil --model --single-tech-full-demand
-
-    # Run the 3-tech (green-grey-scrap) model:
-    python run/run_future_scenarios.py --run-model green-grey-scrap --model
-
-    # Run with export subsidy (100% of carbon price) for fossil exports:
-    python run/run_future_scenarios.py --run-model green-grey --model --export-subsidy
-
-    # Run with custom export subsidy (50% of carbon price):
-    python run/run_future_scenarios.py --run-model green-grey --model --export-subsidy --export-subsidy-pct 0.5
-
-    # Run only PkBudg1000 scenario:
-    python run/run_future_scenarios.py --run-model green-grey --model --scenario-PkBudg 1000
-
-    # Run only PkBudg650 scenario:
-    python run/run_future_scenarios.py --run-model green-grey --model --scenario-PkBudg 650
-
-Notes
-    - Default behavior (no stage flags) runs model + sensitivity + viz for
-        the selected bundle(s).
-    - Outputs are written to the model variant output root under
-        `outputs/<variant>/future/green_grey`, `.../green_grey_scrap`, and `.../single_tech`.
-    - The --sensitivity elasticity sweep is only applied to single-tech runs
-        (--run-model single-res/single-fossil/single-scrap/both). For green-grey sensitivity,
-        generate caches at several --calib-year/--elasticity-profile values and
-        compare them with run/analyze_policy_sensitivity.py or
-        src/viz_carbon_accounting.py / src/viz_resource_shuffling.py --mode sensitivity.
-
 Prerequisites:
-    Run `run_history_validation.py` first to generate:
-        outputs/<variant>/validation/full_results_cache.pkl
+    Run `run_history_validation.py` (same --region-set/--good/--elasticity-profile) first;
+    it writes the calibration cache this script loads.
 
-Configuration
-    Quick settings are in `config/model_settings.py`:
-        - `MODEL_VARIANT_DEFAULT` ("cet" or "no_cet")
-        - `GENERATE_FIGURES` (bool)
+See docs/user_guide.md for every option.
 """
 
 # =============================================================
@@ -124,23 +74,19 @@ from config import model_settings as ms
 from src.projection import (
     build_future_scenario_drivers,
     build_hbi_exp_supply_curve_driver,
-    build_grey_exp_supply_curve_driver,
     build_plastics_supply_curve_drivers,
     build_tech_supply_curve_drivers,
     load_raw_future_inputs,
     resolve_exogenous_qdc,
-    build_single_tech_future_drivers,
 )
-from src.variants import resolve_variant
+from core_equation import solve_trade_model
 import calib_prices
-from hbi_market import build_hbi_market_driver, load_hbi_market_inputs
 
 # =============================================================
 # CONFIGURATION
 # =============================================================
-MODEL_VARIANT = ms.MODEL_VARIANT_DEFAULT
-variant       = resolve_variant(MODEL_VARIANT)
-LEVELS_IDX    = variant.levels_idx
+# Calibrated parameter tuples are (df_alpha, df_theta_ces, base_levels).
+LEVELS_IDX = 2
 
 # Traded good for this run, set from --good in main(). Module-level (like ELAS and
 # ms.REGION_SET) so the cache-key/meta helpers stay consistent across every call site
@@ -148,7 +94,7 @@ LEVELS_IDX    = variant.levels_idx
 GOOD = ms.GOOD
 
 BASE_DIR   = ms.BASE_DIR
-_model_dir = ms.model_output_root(MODEL_VARIANT)
+_model_dir = ms.model_output_root()
 output_dir = _model_dir / "future"
 os.makedirs(output_dir, exist_ok=True)
 
@@ -156,15 +102,14 @@ os.makedirs(output_dir, exist_ok=True)
 # main() by calib_prices.recalibrate(); empty for every other basis (no curve scaling).
 PRICE_WEDGE: dict = {}
 PRICE_WEDGE_CALIB_YEAR: int | None = None
-# Years the HBI market's DRI trade costs were averaged over (--hbi-market; set in main()).
-HBI_TRADE_COST_YEARS: list[int] = []
+# Calibration grey costs c_i (EUR/t), for the additive wedge form (--wedge-form add).
+PRICE_WEDGE_COST: dict = {}
 
 REGION_CSV    = ms.model_input_path(ms.FILE_REGION_MAPPING)
 GEOJSON_CACHE = BASE_DIR / "outputs" / "world_countries_110m.geojson"
 
-ELAS               = ms.ELAS_FUTURE.copy()
-GENERATE_FIGURES   = ms.GENERATE_FIGURES
-SENSITIVITY_VALUES = ms.SENSITIVITY_VALUES  # single-tech elasticity sweep only (see --sensitivity); green-grey now uses --elasticity-profile
+ELAS             = ms.ELAS_FUTURE.copy()
+GENERATE_FIGURES = ms.GENERATE_FIGURES
 
 # Set on the first solve_trade_model() call across the whole script run (see _run_scenario),
 # so the LaTeX/PDF equation export -- structural, not data-dependent -- is refreshed exactly
@@ -270,8 +215,8 @@ def _long_path(path: Path) -> str:
     future_results_cache_*.pkl filenames are long by design -- every CLI switch
     that affects results is encoded for provenance (see _get_human_cache_key) --
     and combined with this repo's outputs/output_no_cet/future/<bundle>/cache/
-    layout, some configurations (particularly single_tech and green-grey-scrap,
-    whose bundle/run-model names are themselves longer) cross Windows' classic
+    layout, some configurations (particularly green-grey-scrap, whose bundle and
+    run-model names are themselves longer) cross Windows' classic
     260-character MAX_PATH. open()/os.rename() on a path past that limit fails
     with "WinError 3: The system cannot find the path specified" even though the
     path is well-formed -- prefixing with \\\\?\\ opts into the Win32
@@ -317,7 +262,7 @@ def _shorten_calib_tag(calib_year) -> str:
 def _get_human_cache_key(run_model, co2price_mode, alpha_green, green_grey_share_mode, projection_years,
                          export_subsidy=False, export_subsidy_pct=1.0, scenario_pkbudg="both",
                          calib_year="base", elasticities=None, carbon_price_bound="MID",
-                         grey_supply_source=None, region_set=None, single_tech_full_demand=False,
+                         grey_supply_source=None, region_set=None,
                          co2_int_source=None, cbam_basis=None):
     """Generate a deterministic, human-readable cache key from CLI parameters.
 
@@ -349,13 +294,12 @@ def _get_human_cache_key(run_model, co2price_mode, alpha_green, green_grey_share
         green-grey_cbam_hist_equal_noexpsdy_1000_2050_cal-base_sdom2.5_simp6.0_stech6.0_CO2-MID_steel-iq_REMIND.pkl
         green-grey_domestic_hist_shares_expsdy100_both_2025-2070_cal-20_sdom2.5_simp6.0_stech6.0_CO2-LOW_gsct-2021_REMIND.pkl
         grn-gry-scrp_cbam_hist_equal_noexpsdy_1000_2050_cal-avg-22_sdom2.5_simp6.0_stech6.0_CO2-MID_steel-iq_ATLAS.pkl
-        single-fossil-fulldem_all_hist_equal_noexpsdy_1000_2035-2050_cal-22_sdom6.0_simp8.0_stech8.0_CO2-MID_steel-iq_REMIND.pkl
 
     Parameters
     ----------
     run_model : str
-        Model variant (e.g., "green-grey", "single-res", "both"). Displayed as-is
-        except "green-grey-scrap", which is abbreviated to "grn-gry-scrp" in the key.
+        --run-model value ("green-grey" or "green-grey-scrap"). Displayed as-is except
+        "green-grey-scrap", which is abbreviated to "grn-gry-scrp" in the key.
     co2price_mode : str
         CO2 price mode (e.g., "cbam", "domestic", "none")
     alpha_green : str
@@ -400,26 +344,12 @@ def _get_human_cache_key(run_model, co2price_mode, alpha_green, green_grey_share
         configuration never collide, and the filename never depends on what REGION_SET
         happens to default to when it was created. Displayed as the bare value
         (e.g. "REMIND"), no "region-" prefix, since it's always the last segment.
-    single_tech_full_demand : bool, optional
-        --single-tech-full-demand CLI value -- only meaningful for single-tech
-        run_model values ("single-res"/"single-fossil"/"single-scrap"). When True,
-        appends a "-fulldem" suffix directly onto the run_model segment (e.g.
-        "single-fossil-fulldem") so a full-demand run never collides with, or
-        overwrites, the default A_5b-share-scaled cache for the same configuration.
-        When False (default, and always for green-grey/green-grey-scrap runs),
-        emits nothing -- existing filenames are completely unaffected.
     co2_int_source : str, optional
         --co2-int-src value ("steel-iq"/"remind", default: config.model_settings.CO2_INT_SOURCE).
         Appended as "_co2int-<source>" only for the non-default source.
     cbam_basis : str, optional
         --cbam-basis value (default: config.model_settings.CBAM_BASIS). Appended as
-        "_cbam-imp"/"_cbam-prod" (ms.CBAM_BASIS_KEY_TAG) only for a non-default basis and
-        a multi-tech run_model (single-tech runs ignore it); a tech/import-average blend
-        (ms.CBAM_IMPORT_WEIGHT > 0, --cbam-import-weight) as "_cbam-impw<pct>"
-        (ms.cbam_key_tag).
-
-    The --coalition members (ms.COALITION) are appended as ms.COALITION_KEY_TAG, e.g.
-    "_coal-CA-NE" (see config.model_settings.coalition_key_tag); nothing without --coalition.
+        "_cbam-imp"/"_cbam-prod" (ms.cbam_key_tag) only for a non-default basis.
 
     Returns
     -------
@@ -454,19 +384,14 @@ def _get_human_cache_key(run_model, co2price_mode, alpha_green, green_grey_share
     )
 
     region_set = region_set or ms.REGION_SET
-    full_demand_tag = "-fulldem" if single_tech_full_demand else ""
     # CO2-intensity source (ms.CO2_INT_SOURCE, set from --co2-int-src): tagged only when it
     # isn't the default, keeping default paths short (MAX_PATH).
     co2_int_source = co2_int_source or ms.CO2_INT_SOURCE
     co2_int_tag = "" if co2_int_source == ms.CO2_INT_SOURCE_DEFAULT else f"_co2int-{sanitize(co2_int_source)}"
-    # Single-tech runs ignore the CBAM basis (one good), so they never carry the tag.
-    cbam_basis_tag = "" if str(run_model).startswith("single") else ms.cbam_key_tag(cbam_basis)
+    cbam_basis_tag = ms.cbam_key_tag(cbam_basis)
     # Global scrap cap: tagged only when it applies (green-grey-scrap with ms.SCRAP_CAP on),
     # so untagged green-grey-scrap caches are the uncapped runs.
     scrap_cap_tag = ms.SCRAP_CAP_KEY_TAG if (ms.SCRAP_CAP and _parse_run_model(str(run_model))[1]) else ""
-    # HBI market (--hbi-market, only allowed with green-grey/green-grey-scrap): "_hbi", plus
-    # "-s<EUR/t>" for a non-default import surcharge.
-    hbi_tag = ms.hbi_market_key_tag()
     # Single-fossil green-grey runs on the A_11d "total" fossil curve (ms.grey_total_curve_active):
     # tagged so they never reuse a cache built on the "combined" curve.
     grey_total_tag = (
@@ -475,7 +400,7 @@ def _get_human_cache_key(run_model, co2price_mode, alpha_green, green_grey_share
         else ""
     )
     key = (
-        f"{sanitize(_RUN_MODEL_KEY_ABBREV.get(run_model, run_model))}{full_demand_tag}_"
+        f"{sanitize(_RUN_MODEL_KEY_ABBREV.get(run_model, run_model))}_"
         f"{sanitize(co2price_mode)}_"
         f"{sanitize(_ALPHA_GREEN_KEY_ABBREV.get(alpha_green, alpha_green))}_"
         f"{sanitize(green_grey_share_mode)}_"
@@ -489,10 +414,8 @@ def _get_human_cache_key(run_model, co2price_mode, alpha_green, green_grey_share
         f"{sanitize(region_set)}"
         f"{co2_int_tag}"
         f"{cbam_basis_tag}"
-        f"{ms.COALITION_KEY_TAG}"
         f"{ms.calib_price_key_tag()}"
         f"{scrap_cap_tag}"
-        f"{hbi_tag}"
         f"{grey_total_tag}"
     )
     if grey_supply_source != ms.GREY_SUPPLY_SOURCE_DEFAULT:
@@ -568,7 +491,6 @@ def _append_run_manifest(meta: dict, cache_path: Path) -> None:
             "export_subsidy": meta.get("export_subsidy_enabled"),
             "export_subsidy_pct": meta.get("export_subsidy_pct"),
             "run_model": meta.get("run_model"),
-            "single_tech_full_demand": meta.get("single_tech_full_demand", False),
             "git_commit": meta.get("git_commit") or "",
             "cache_path": str(cache_path),
             "figures_dir": meta.get("figures_dir") or "",
@@ -775,9 +697,7 @@ def create_region_diagnostics_df(fdfs): ####
 
 # --green-grey-share-mode values that deliberately collapse the CES nest to a single
 # technology everywhere, via drivers["tech_share_override"] (a per-tech share dict --
-# see core_equation._build_green_grey_share_tables) -- distinct from --run-model
-# single-res/single-fossil/single-scrap, which route to the older single-technology
-# aggregate model instead of the CES nest. "single-scrap" is only meaningful for a
+# see core_equation._build_green_grey_share_tables). "single-scrap" is only meaningful for a
 # --run-model green-grey-scrap run (the only bundle where "scrap" is a structurally
 # active technology in the CES nest to begin with) -- _run_scenario raises a clear
 # error if it's requested without scrap curves wired in.
@@ -798,12 +718,7 @@ def _run_scenario(
     grey_exp_curve_fits=None,
     scrap_exp_curve_fits=None,
     driver_qdc=None,
-    elas_override=None,
-    green_grey_nest_override=None,
-    supply_curves_override=None,
-    supply_curves_by_tech_override=None,
     alpha_green_mode_override=None,
-    trade_tech=None,
     cbam_enabled=True,
     carbon_tax_enabled=True,
     green_grey_share_mode_override=None,
@@ -815,7 +730,6 @@ def _run_scenario(
     scrap_ef=None,
     cbam_basis=None,
     scrap_cap_by_year=None,
-    hbi_inputs=None,
 ):
     """Solve the trade model and return per-variable result tables.
 
@@ -827,16 +741,12 @@ def _run_scenario(
     --cbam-basis).
     scrap_cap_by_year: {year: Mt} global scrap cap (ms.scrap_cap_by_year()), passed as
     drivers["scrap_cap_Mt"]; None = no cap. A projection year missing from it is an error.
-    hbi_inputs: src/hbi_market.HbiMarketInputs (--hbi-market); each year's drivers["hbi_market"]
-    is built from it. None = no HBI market.
     """
     global _DIAGNOSTICS_EXPORTED
-    _ELAS        = elas_override if elas_override is not None else ELAS
+    _ELAS        = ELAS
     _good        = good or GOOD
     struct_params = tuple(p.copy() for p in params_base_yr[:LEVELS_IDX])
     base_lev      = copy.deepcopy(base_levels_base_yr)
-    # Allow callers to override the supply-curve dicts (useful for single-tech runs).
-    use_dynamic_supply_curves = supply_curves_override is None and supply_curves_by_tech_override is None
     _eta_fallback = _ELAS.get("eta_s")
 
     def _supply_drivers_for_year(yr):
@@ -852,30 +762,13 @@ def _run_scenario(
         For a good with no fitted supply cost curves at all (plastics), every
         (tech, region) gets that same stylised elasticity curve instead. Building it
         here rather than once in main() is deliberate: the elasticity comes from
-        `_ELAS` (i.e. honours elas_override), so an --elasticity-profile run actually
+        `_ELAS` (the --elasticity-profile in use), so an --elasticity-profile run actually
         changes the supply response rather than silently reusing the default eta_s.
         """
-        if not use_dynamic_supply_curves:
-            return supply_curves_override or {}, supply_curves_by_tech_override or {}
         if not ms.good_has_supply_curves(_good):
             return {}, build_plastics_supply_curve_drivers(
                 regions, base_lev, _eta_fallback,
             )
-        if trade_tech is not None:
-            t = trade_tech.lower()
-            if t in ("res", "hbi"):
-                return build_hbi_exp_supply_curve_driver(
-                    hbi_exp_curve_fits, regions, year=yr, base_levels=base_lev, eta_fallback=_eta_fallback,
-                ), {}
-            if t in ("scrap", "eaf", "scrap_eaf"):
-                return build_grey_exp_supply_curve_driver(
-                    scrap_exp_curve_fits, regions, year=yr, base_levels=base_lev, eta_fallback=_eta_fallback,
-                ), {}
-            if t in ("fossil", "grey", "bf_bof"):
-                return build_grey_exp_supply_curve_driver(
-                    grey_exp_curve_fits, regions, year=yr, base_levels=base_lev, eta_fallback=_eta_fallback,
-                ), {}
-            raise ValueError(f"Unknown tech '{trade_tech}' for single-tech supply driver")
         hbi   = build_hbi_exp_supply_curve_driver(
             hbi_exp_curve_fits, regions, year=yr, base_levels=base_lev, eta_fallback=_eta_fallback,
         )
@@ -888,8 +781,8 @@ def _run_scenario(
             # "mix_adjusted" calibration price basis: every technology's curve of region i
             # is scaled by Gamma_i(yr) (carbon cost stays on top, unscaled).
             wedge = calib_prices.wedge_for_year(PRICE_WEDGE, yr, PRICE_WEDGE_CALIB_YEAR)
-            hbi = calib_prices.apply_price_wedge({"RES": hbi}, wedge)["RES"]
-            tech = calib_prices.apply_price_wedge(tech, wedge)
+            hbi = calib_prices.apply_price_wedge({"RES": hbi}, wedge, cost=PRICE_WEDGE_COST)["RES"]
+            tech = calib_prices.apply_price_wedge(tech, wedge, cost=PRICE_WEDGE_COST)
         return hbi, tech
 
     all_results = {}
@@ -920,9 +813,7 @@ def _run_scenario(
 
         drivers = {}
         drivers["exog_qdc"] = exog_qdc
-        drivers["green_grey_nest"] = (
-            green_grey_nest_override if green_grey_nest_override is not None else ms.FUTURE_GREEN_GREY_NEST
-        )
+        drivers["green_grey_nest"] = ms.FUTURE_GREEN_GREY_NEST
         drivers["alpha_green_mode"] = alpha_green_mode_override or "historic"
         drivers["scenario"] = scen_name
         drivers["cbam_enabled"] = cbam_enabled
@@ -930,11 +821,6 @@ def _run_scenario(
         drivers["export_subsidy_enabled"] = export_subsidy_enabled
         drivers["export_subsidy_pct"] = export_subsidy_pct
         drivers["cbam_basis"] = cbam_basis or ms.CBAM_BASIS
-        drivers["cbam_import_weight"] = ms.CBAM_IMPORT_WEIGHT
-        drivers["cbam_rebate_import_weight"] = ms.CBAM_REBATE_IMPORT_WEIGHT  # None = same as the CBAM
-        drivers["cbam_blend_basis"] = ms.CBAM_BLEND_BASIS
-        if ms.COALITION:
-            drivers["coalition"] = list(ms.COALITION)
         if carbon_price_bound is not None:
             drivers["carbon_price_bound"] = carbon_price_bound
         if grey_ef:
@@ -945,9 +831,6 @@ def _run_scenario(
             if yr not in scrap_cap_by_year:
                 raise ValueError(f"No global scrap cap (A_6d) for projection year {yr}.")
             drivers["scrap_cap_Mt"] = scrap_cap_by_year[yr]
-        if hbi_inputs is not None:
-            wedge = calib_prices.wedge_for_year(PRICE_WEDGE, yr, PRICE_WEDGE_CALIB_YEAR) if PRICE_WEDGE else None
-            drivers["hbi_market"] = build_hbi_market_driver(hbi_inputs, regions, yr, price_wedge=wedge)
         if green_grey_share_mode_override is not None:
             if green_grey_share_mode_override in _SINGLE_TECH_SHARE_MODE_OVERRIDES:
                 # "single-RES"/"single-fossil"/"single-scrap": force a uniform per-tech
@@ -964,9 +847,7 @@ def _run_scenario(
                 drivers["tech_share_override"] = _SINGLE_TECH_SHARE_MODE_OVERRIDES[green_grey_share_mode_override]
             else:
                 drivers["green_grey_share_mode"] = green_grey_share_mode_override
-        if trade_tech is not None:
-            drivers["trade_tech"] = trade_tech
-        # supply curve drivers (either auto-built or supplied by caller)
+        # supply curve drivers
         drivers["supply_curves_by_tech"] = tech_drivers
 
         driver_log.extend(
@@ -978,8 +859,8 @@ def _run_scenario(
         try:
             export_now = not _DIAGNOSTICS_EXPORTED
             _DIAGNOSTICS_EXPORTED = True
-            res = variant.solve_trade_model(yr, regions, struct_params + (base_lev,), drivers, _ELAS.copy(),
-                                             export_diagnostics=export_now)
+            res = solve_trade_model(yr, regions, struct_params + (base_lev,), drivers, _ELAS.copy(),
+                                    export_diagnostics=export_now)
             all_results[yr] = res
             print(f"    {yr}: OK  (status={res['status']})")
         except Exception as exc:
@@ -991,7 +872,7 @@ def _run_scenario(
                   "qdc_composite", "tonnage_residual"]
     price_keys = ["pd", "pdc", "pm", "pd_e", "pm_e", "psc_e", "psc",
                   # EUR/t prices and money flows (see core_equation._price_reporting)
-                  "p_ij_e", "pm_avg_e", "price_per_tonne", "money_flows"] + (["pe"] if MODEL_VARIANT == "cet" else [])
+                  "p_ij_e", "pm_avg_e", "price_per_tonne", "money_flows"]
     alpha_keys = ["alpha_imp", "alpha_imp_tech"]
     trade_rows, trade_e_rows = [], []
     qty_rows, price_rows = {k: [] for k in qty_keys}, {k: [] for k in price_keys}
@@ -1030,13 +911,6 @@ def _run_scenario(
                       for yr, res in all_results.items() if res is not None and res.get("scrap_cap_Mt") is not None]
     if scrap_cap_rows:
         fdfs["scrap_cap"] = pd.DataFrame(scrap_cap_rows)
-    # HBI market: per-region HBI balance/prices and bilateral HBI flows (core_equation's
-    # "hbi"/"qh_ij"); only for --hbi-market runs.
-    for hbi_key in ("hbi", "qh_ij"):
-        rows = [res[hbi_key].assign(year=yr) for yr, res in all_results.items()
-                if res is not None and res.get(hbi_key) is not None]
-        if rows:
-            fdfs[hbi_key] = pd.concat(rows, ignore_index=True)
 
     # Add Mt convenience columns for quantity tables
     for tbl, col in {"q_ij": "quantity", "qsc": "production", "qd": "q_dom",
@@ -1064,11 +938,8 @@ def _run_green_grey_bundle(
     carbon_price_bound=None,
     include_scrap=False,
     good=None,
-    hbi_inputs=None,
 ):
     """Run all scenarios in the green/grey (multi-tech) model bundle.
-
-    hbi_inputs: src/hbi_market.HbiMarketInputs for --hbi-market runs (None = off).
 
     include_scrap: when True, runs the 3-tech (green-grey-scrap) model instead of the
     original 2-tech one -- grey's supply curve switches from raw_inputs.grey_exp_curve_fits
@@ -1235,138 +1106,11 @@ def _run_green_grey_bundle(
                 carbon_price_bound=carbon_price_bound,
                 good=good,
                 scrap_cap_by_year=scrap_cap,
-                hbi_inputs=hbi_inputs,
             )
 
             # Print diagnostics for this CBAM variant
             _print_scenario_diagnostics(scenario_key, scenarios_dfs[scenario_key])
 
-    return scenarios_dfs
-
-
-def _run_single_tech_bundle(
-    raw_inputs,
-    regions,
-    params_base_yr,
-    base_levels_base_yr,
-    proj_yrs,
-    techs=("RES", "fossil"),
-    alpha_green_mode="historic",
-    co2price_mode="cbam",
-    green_grey_share_mode=None,
-    export_subsidy_enabled=False,
-    export_subsidy_pct=1.0,
-    scenarios=None,
-    carbon_price_bound=None,
-    single_tech_full_demand=False,
-):
-    """Run legacy single-technology (technology-specific) projections.
-
-    This function runs the model separately for each technology (RES/HBI and fossil)
-    using single-tech supply drivers. This is a simpler mode (green_grey_nest="none")
-    where each technology is solved independently without cross-technology substitution.
-
-    Used for:
-        - Sensitivity analysis on technology-specific supply curves
-        - Comparison with historical single-tech benchmarks
-        - Understanding per-technology behavior in isolation
-
-    Parameters
-        raw_inputs (FutureRawInputs): Contains HBI/RES and grey steel supply curve fits.
-        regions (list[str]): Region codes.
-        params_base_yr (tuple): Calibrated parameters from validation.
-        base_levels_base_yr (dict): Base-year calibration state.
-        proj_yrs (list[int]): Projection years.
-        techs (tuple, optional): Technologies to run. Default: ("RES", "fossil").
-        single_tech_full_demand (bool, optional): When True, bypass A_5b's share-scaled
-            demand and use the full fabrication demand for every tech run instead. See
-            build_single_tech_future_drivers's full_demand parameter. Default: False.
-
-    Returns
-        dict: Results keyed by "{scenario}_SINGLE_{tech}".
-            Example: {"Baseline_SINGLE_RES": {...}, "Baseline_SINGLE_fossil": {...}}
-
-    Notes
-        - Each tech run uses green_grey_nest="none" (aggregate-only mode).
-        - Supply driver is technology-specific; built per projection year inside _run_scenario
-          (via trade_tech), matching each year to its nearest available HBI fit year.
-        - Skips tech if drivers cannot be built (error handling).
-        - Results stored separately from multi-tech bundle outputs.
-    """
-    scenarios_dfs = {}
-    
-    # Determine carbon configurations to run
-    carbon_configs = _get_carbon_configs(
-        co2price_mode,
-        export_subsidy_enabled=export_subsidy_enabled,
-        export_subsidy_pct=export_subsidy_pct
-    )
-    
-    for tech in techs:
-        print(f"\n{'='*60}\n  Running single-tech legacy mode: {tech}\n{'='*60}")
-        try:
-            st_drivers = build_single_tech_future_drivers(
-                raw_inputs, regions, tech=tech, scenarios=scenarios,
-                full_demand=single_tech_full_demand,
-            )
-        except Exception as exc:
-            print(f"  Skipping single-tech {tech} (driver build failed): {exc}")
-            continue
-        if not st_drivers or not st_drivers.scenario_run_order:
-            print(f"  No single-tech scenarios for {tech}; skipping.")
-            continue
-        for scen in st_drivers.scenario_run_order:
-            for config in carbon_configs:
-                # Handle both old 3-tuple (backward compat) and new 5-tuple
-                if len(config) == 3:
-                    suffix, carbon_tax_enabled, cbam_enabled = config
-                    subsidy_enabled = False
-                    subsidy_pct = 0.0
-                else:
-                    suffix, carbon_tax_enabled, cbam_enabled, subsidy_enabled, subsidy_pct = config
-                
-                key = f"{scen}_SINGLE_{tech}{suffix}"
-                print(f"\n  Single-tech Scenario: {key} (Carbon Tax: {'ON' if carbon_tax_enabled else 'OFF'}, CBAM: {'ON' if cbam_enabled else 'OFF'}, Export Subsidy: {'ON' if subsidy_enabled else 'OFF'})")
-                scenarios_dfs[key] = _run_scenario(
-                    key,
-                    st_drivers.projection_years,
-                    params_base_yr,
-                    base_levels_base_yr,
-                    regions,
-                    hbi_exp_curve_fits=raw_inputs.hbi_exp_curve_fits,
-                    grey_exp_curve_fits=raw_inputs.grey_exp_curve_fits,
-                    scrap_exp_curve_fits=raw_inputs.scrap_exp_curve_fits,
-                    grey_ef=raw_inputs.grey_ef,  # single-fossil runs on the combined curve
-                    scrap_ef=raw_inputs.scrap_ef,
-                    driver_qdc=st_drivers.demand_by_scenario.get(scen),
-                    green_grey_nest_override="none",
-                    cbam_enabled=cbam_enabled,
-                    carbon_tax_enabled=carbon_tax_enabled,
-                    alpha_green_mode_override=alpha_green_mode,
-                    trade_tech=tech,
-                    green_grey_share_mode_override=green_grey_share_mode,
-                    export_subsidy_enabled=subsidy_enabled,
-                    export_subsidy_pct=subsidy_pct,
-                    carbon_price_bound=carbon_price_bound,
-            )
-            # Print diagnostics for single-tech runs
-            fdfs = scenarios_dfs[key]
-            qsc = fdfs.get("qsc")
-            qdc = fdfs.get("qdc")
-            q_ij = fdfs.get("q_ij")
-            qm = fdfs.get("qm")
-            
-            if all(df is not None and not df.empty for df in [qsc, qdc, q_ij, qm]):
-                sum_qsc = float(qsc["production"].sum())
-                sum_qdc = float(qdc["q_tot"].sum())
-                sum_q_ij = float(q_ij["quantity"].sum())
-                sum_qm = float(qm["q_imp"].sum())
-                
-                print(f"\n--- Diagnostics ---")
-                print(f"  sum of all qsc:   {sum_qsc:,.3f}")
-                print(f"  sum of all qdc:   {sum_qdc:,.3f}")
-                print(f"  sum of all q_ij:  {sum_q_ij:,.3f}")
-                print(f"  sum of all qm:    {sum_qm:,.3f}")
     return scenarios_dfs
 
 
@@ -1381,7 +1125,6 @@ def _save_bundle_outputs(
     fab_file,
     region_csv,
     geojson_cache,
-    model_variant,
     target_scenario,
     steel_exp_curve_fits=None,
     supply_base_levels=None,
@@ -1402,21 +1145,19 @@ def _save_bundle_outputs(
     elasticities=None,
     carbon_price_bound=None,
     grey_supply_source=None,
-    single_tech_full_demand=False,
 ):
     """Save bundle outputs: cache, Excel summary, and figures.
 
-    Orchestrates three optional output stages for a scenario bundle (green-grey or single-tech):
+    Orchestrates three optional output stages for a scenario bundle (green-grey or green-grey-scrap):
     1. Pickle cache: Fast reload of scenarios_dfs + sensitivity_results
     2. Excel summary: Per-scenario tables with all quantities and prices
     3. Figure generation: Automatic plots (trade flows, prices, supply trends, etc.)
 
     Parameters
-        bundle_name (str): Name of bundle (e.g., "green_grey", "single_tech_RES").
+        bundle_name (str): Name of bundle ("green_grey" or "green_grey_scrap").
         scenarios_dfs (dict): Results from _run_*_bundle() (or empty if viz-only mode).
-        sensitivity_results (dict): Always {} — retained cache-schema field from the retired
-            in-model green-grey sweep. Single-tech's --sensitivity sweep results are written
-            separately via _write_sensitivity_diagnostics(), not through this field.
+        sensitivity_results (dict): Always {} -- a retained cache-schema field (older caches
+            stored an in-model sensitivity sweep here).
         proj_yrs (list[int]): Projection years available.
         regions (list[str]): Region codes.
         bundle_dir (Path): Output directory for this bundle (e.g., .../future/green_grey/).
@@ -1424,7 +1165,6 @@ def _save_bundle_outputs(
         fab_file (str): Path to fabrication demand file.
         region_csv (str): Path to region mapping CSV.
         geojson_cache (str): Path to cached geojson for map generation.
-        model_variant (str): "cet" or "no_cet".
         target_scenario (str): Primary scenario name (used in figure titles).
         steel_exp_curve_fits (dict, optional): Steel curve fits for supply trend plots.
         supply_base_levels (dict, optional): Calibrated base levels (PD0/QSC0), used to
@@ -1443,9 +1183,6 @@ def _save_bundle_outputs(
         scenario_pkbudg (str, optional): PKBudg scenario selection for cache key generation.
         carbon_price_bound (str, optional): CLI co2price-bound parameter for cache key generation.
         grey_supply_source (str, optional): CLI grey-supply-source parameter for cache key generation.
-        single_tech_full_demand (bool, optional): CLI --single-tech-full-demand parameter
-            for cache key generation. Only meaningful for the single-tech bundle -- leave
-            at its default False for the green-grey bundle.
 
     Notes
         - Creates bundle_dir if not present.
@@ -1483,7 +1220,6 @@ def _save_bundle_outputs(
             calib_year or "base", elasticities or ms.ELASTICITY_PROFILES[elasticity_profile or "default"],
             carbon_price_bound or ms.CARBON_PRICE_BOUND,
             grey_supply_source,
-            single_tech_full_demand=single_tech_full_demand,
         )
         bundle_cache = bundle_dir / f"{cache_key}.pkl"
     else:
@@ -1505,30 +1241,18 @@ def _save_bundle_outputs(
         "good": GOOD,
         "co2_int_source": ms.CO2_INT_SOURCE,
         "cbam_basis": ms.CBAM_BASIS,
-        "cbam_import_weight": ms.CBAM_IMPORT_WEIGHT,
-        "cbam_rebate_import_weight": (
-            ms.CBAM_IMPORT_WEIGHT
-            if ms.CBAM_REBATE_IMPORT_WEIGHT is None
-            else ms.CBAM_REBATE_IMPORT_WEIGHT
-        ),
-        "cbam_blend_basis": ms.CBAM_BLEND_BASIS,
-        "coalition": list(ms.COALITION),
         "calib_price_basis": ms.CALIB_PRICE_BASIS,
         "scrap_cap": (
             bool(ms.SCRAP_CAP and _parse_run_model(str(run_model))[1]) if run_model else False
         ),
         "scrap_per_t_eaf": ms.SCRAP_PER_T_EAF,
-        "hbi_market": ms.HBI_MARKET,
-        "hbi_per_t_steel": ms.HBI_PER_T_STEEL if ms.HBI_MARKET else None,
-        "hbi_import_surcharge": ms.HBI_IMPORT_SURCHARGE if ms.HBI_MARKET else None,
-        "hbi_sigma_dom": ms.HBI_SIGMA_DOM if ms.HBI_MARKET else None,  # None = steel's sigma_dom
-        "hbi_sigma_imp": ms.HBI_SIGMA_IMP if ms.HBI_MARKET else None,  # None = steel's sigma_imp
-        "hbi_alpha": ms.HBI_ALPHA_MODE if ms.HBI_MARKET else None,
-        "hbi_trade_cost_years": list(HBI_TRADE_COST_YEARS) if ms.HBI_MARKET else None,
         "price_wedge_path": ms.PRICE_WEDGE_PATH,
         "price_wedge_avg": bool(ms.CALIB_WEDGE_AVG and ms.CALIB_PRICE_BASIS == "mix_adjusted"),
         "price_wedge_lambda": float(ms.CALIB_WEDGE_LAMBDA) if ms.CALIB_PRICE_BASIS == "mix_adjusted" else None,
         "price_wedge": dict(PRICE_WEDGE),
+        "price_wedge_benchmark": ms.CALIB_WEDGE_BENCHMARK if ms.CALIB_PRICE_BASIS == "mix_adjusted" else None,
+        "price_wedge_form": ms.CALIB_WEDGE_FORM if ms.CALIB_PRICE_BASIS == "mix_adjusted" else None,
+        "price_wedge_cost": dict(PRICE_WEDGE_COST),
         "green_grey_share_mode": green_grey_share_mode,
         "grey_total_curve": (
             ms.grey_total_curve_active(green_grey_share_mode, grey_supply_source, _parse_run_model(str(run_model))[0])
@@ -1539,7 +1263,6 @@ def _save_bundle_outputs(
         "export_subsidy_enabled": export_subsidy_enabled,
         "export_subsidy_pct": export_subsidy_pct,
         "run_model": run_model,
-        "single_tech_full_demand": single_tech_full_demand,
         "bundle_name": bundle_name,
         "cache_key": cache_key,
         "figures_dir": str(figures_dir),
@@ -1639,7 +1362,6 @@ def _save_bundle_outputs(
             fab_file=fab_file,
             region_csv=region_csv,
             geojson_cache=geojson_cache,
-            model_variant=model_variant,
             target_scenario=target_scenario,
             steel_exp_curve_fits=steel_exp_curve_fits,
             supply_base_levels=supply_base_levels,
@@ -1649,7 +1371,7 @@ def _save_bundle_outputs(
     return bundle_cache, excel_out
 
 
-def _load_bundle_outputs(bundle_dir, bundle_name, run_model=None, co2price_mode=None, alpha_green=None, green_grey_share_mode=None, projection_years=None, export_subsidy_enabled=False, export_subsidy_pct=1.0, scenario_pkbudg=None, calib_year=None, elasticity_profile=None, elasticities=None, carbon_price_bound=None, grey_supply_source=None, single_tech_full_demand=False):
+def _load_bundle_outputs(bundle_dir, bundle_name, run_model=None, co2price_mode=None, alpha_green=None, green_grey_share_mode=None, projection_years=None, export_subsidy_enabled=False, export_subsidy_pct=1.0, scenario_pkbudg=None, calib_year=None, elasticity_profile=None, elasticities=None, carbon_price_bound=None, grey_supply_source=None):
     """Load bundle outputs from cache.
 
     Parameters
@@ -1657,7 +1379,7 @@ def _load_bundle_outputs(bundle_dir, bundle_name, run_model=None, co2price_mode=
     bundle_dir : Path
         Output directory for this bundle (e.g., .../future/green_grey/).
     bundle_name : str
-        Name of bundle (e.g., "green_grey", "single_tech").
+        Name of bundle ("green_grey" or "green_grey_scrap").
     run_model : str, optional
         CLI run-model parameter for cache key generation.
     co2price_mode : str, optional
@@ -1688,9 +1410,6 @@ def _load_bundle_outputs(bundle_dir, bundle_name, run_model=None, co2price_mode=
     grey_supply_source : str, optional
         --grey-supply-source CLI value for cache key generation (default: "steel_iq"
         if not provided, matching config.model_settings.GREY_SUPPLY_SOURCE_DEFAULT).
-    single_tech_full_demand : bool, optional
-        --single-tech-full-demand CLI value for cache key generation. Only meaningful
-        for the single-tech bundle -- leave at its default False for green-grey.
 
     Returns
     -------
@@ -1713,7 +1432,6 @@ def _load_bundle_outputs(bundle_dir, bundle_name, run_model=None, co2price_mode=
             calib_year or "base", elasticities or ms.ELASTICITY_PROFILES[elasticity_profile or "default"],
             carbon_price_bound or ms.CARBON_PRICE_BOUND,
             grey_supply_source,
-            single_tech_full_demand=single_tech_full_demand,
         )
         bundle_cache = bundle_dir / f"{cache_key}.pkl"
 
@@ -1739,49 +1457,25 @@ def _load_bundle_outputs(bundle_dir, bundle_name, run_model=None, co2price_mode=
     return data.get("scenarios_dfs", {}), data.get("sensitivity_results", {})
 
 
-def _parse_run_model(value: str) -> tuple[bool, bool, tuple[str, ...]]:
-    """Returns (run_green_grey, run_green_grey_scrap, single_techs).
-
-    "both"/"all" deliberately stays at its historical scope (the 2-tech green-grey
-    bundle plus single-res/single-fossil) -- the newer, more expensive
-    green-grey-scrap and single-scrap bundles require explicit opt-in rather than
-    being silently added to the default "run everything" selection.
-    """
+def _parse_run_model(value: str) -> tuple[bool, bool]:
+    """Returns (run_green_grey, run_green_grey_scrap) for a --run-model value."""
     selection = value.strip().lower()
-    if selection in {"both", "all"}:
-        return True, False, ("RES", "fossil")
     if selection in {"green-grey", "green_grey", "greengrey"}:
-        return True, False, ()
+        return True, False
     if selection in {"green-grey-scrap", "green_grey_scrap", "greengreyscrap"}:
-        return False, True, ()
-    if selection in {"single-res", "res", "green", "hbi"}:
-        return False, False, ("RES",)
-    if selection in {"single-fossil", "fossil", "grey"}:
-        return False, False, ("fossil",)
-    if selection in {"single-scrap", "scrap", "eaf"}:
-        return False, False, ("scrap",)
-    raise ValueError(
-        "Unknown run model. Use one of: green-grey, green-grey-scrap, single-res, "
-        "single-fossil, single-scrap, both"
-    )
+        return False, True
+    raise ValueError("Unknown run model. Use one of: green-grey, green-grey-scrap")
 
 
-def _parse_run_stage(args) -> tuple[bool, bool, bool]:
-    """Resolve (run_model, run_sensitivity, run_viz) from the stage flags.
+def _parse_run_stage(args) -> tuple[bool, bool]:
+    """Resolve (run_model, run_viz) from the stage flags.
 
     The flags combine, so `--model --viz` runs the model and then draws the figures
-    from its results. (This used to be an if-chain in which the first matching flag
-    won and the rest were silently dropped, so `--model --viz` produced no figures.)
-
-    `--sensitivity` implies the model stage, since the sweep re-solves the model.
-    `--all`, or passing no stage flag at all, runs everything.
+    from its results. `--all`, or passing no stage flag at all, runs both.
     """
-    if args.all or not any([args.model, args.sensitivity, args.viz]):
-        return True, True, True
-    run_sensitivity = bool(args.sensitivity)
-    run_model = bool(args.model) or run_sensitivity
-    run_viz = bool(args.viz)
-    return run_model, run_sensitivity, run_viz
+    if args.all or not any([args.model, args.viz]):
+        return True, True
+    return bool(args.model), bool(args.viz)
 
 
 # =============================================================
@@ -1791,7 +1485,7 @@ def _parse_run_stage(args) -> tuple[bool, bool, bool]:
 def _load_calibration(elasticity_profile: str, calib_year: str, region_set: str, good: str | None = None):
     """Load the validation cache calibrated for `elasticity_profile` and pick `calib_year`'s params.
 
-    Profiles that change a calibration elasticity (sigma_imp/sigma_dom/sigma_exp) read their own
+    Profiles that change a calibration elasticity (sigma_imp/sigma_dom) read their own
     validation__<profile>/ cache (built by `run_history_validation.py --elasticity-profile`);
     every other profile reads the default one. A non-steel good reads from its own suffixed
     folder (e.g. validation_plastics/). Returns (cache, cache_path, params_base_yr).
@@ -1861,19 +1555,16 @@ def main() -> None:
              "fabrication file, isoelastic supply anchored at each region's calibrated "
              "base-year (price, quantity) point (no fitted cost curves exist), and the "
              "green/grey CES nest collapsed to a single technology. It requires "
-             "--region-set REMIND and --co2price none, and defaults --run-model to "
-             "green-grey and --green-grey-share-mode to single-fossil.",
+             "--region-set REMIND, --co2price none and --run-model green-grey, and "
+             "defaults --green-grey-share-mode to single-fossil.",
     )
     parser.add_argument(
         "--run-model",
-        default=None,
-        help="Choose what to run: green-grey, green-grey-scrap, single-res, single-fossil, "
-             "single-scrap, or both (default: both for steel, green-grey for plastics). "
-             "'both' stays at its historical scope (green-grey plus "
-             "single-res/single-fossil) -- green-grey-scrap and single-scrap require explicit "
-             "selection. Each writes to its own outputs/<variant>/future/<bundle>/ folder, so "
-             "running this script once per --run-model value accumulates every configuration's "
-             "results side by side without overwriting.",
+        choices=["green-grey", "green-grey-scrap"],
+        default="green-grey",
+        help="Model to run: 'green-grey' (2-tech fossil/RES, default) or 'green-grey-scrap' "
+             "(3-tech fossil/RES/scrap-EAF). Each writes to its own "
+             "outputs/output_no_cet/future/<bundle>/ folder.",
     )
     parser.add_argument(
         "--alpha-green",
@@ -1884,10 +1575,9 @@ def main() -> None:
     parser.add_argument(
         "--projection-years",
         default="2035,2040,2050",
-        help="Comma-separated projection years, used for both the model bundle and "
-             "the sensitivity sweeps (default: 2035,2040,2050). A reduced set: "
-             "The demand drivers offer more (2025-2070 today, see config.model_settings.PROJ_YEARS) "
-              "-- widen the horizon by listing those years explicitly.",
+        help="Comma-separated projection years (default: 2035,2040,2050). The demand drivers "
+             "offer more (2025-2070 today, see config.model_settings.PROJ_YEARS) -- widen the "
+             "horizon by listing those years explicitly.",
     )
     parser.add_argument(
         "--co2price",
@@ -1928,27 +1618,12 @@ def main() -> None:
         help="'equal' splits demand evenly among whichever technologies are active (0.5/0.5 for "
              "--run-model green-grey, 1/3 each for green-grey-scrap); 'shares' uses A_5b's "
              "DRI_Share/BF_BOF_Share/SCRAP_Share data instead. 'single-RES'/'single-fossil'/"
-             "'single-scrap' deliberately collapse the CES nest to one technology everywhere "
-             "(drivers['tech_share_override'] pins that tech's share to 1.0, the rest to 0.0) -- "
-             "unlike --run-model single-res/single-fossil/single-scrap, this still uses the "
-             "CES-nest model (green_grey_nest='ces'), not the older single-technology aggregate "
-             "formulation. 'single-scrap' additionally requires --run-model green-grey-scrap, "
+             "'single-scrap' collapse the CES nest to one technology everywhere "
+             "(drivers['tech_share_override'] pins that tech's share to 1.0, the rest to 0.0). "
+             "'single-scrap' additionally requires --run-model green-grey-scrap, "
              "since scrap is only a structurally active technology in that bundle. "
              f"Default: {ms.GREEN_GREY_SHARE_MODE} for steel, single-fossil for plastics "
              "(which has no technology differentiation).",
-    )
-    parser.add_argument(
-        "--single-tech-full-demand",
-        action="store_true",
-        default=False,
-        help="For --run-model single-res/single-fossil/single-scrap only: use the full, "
-             "unscaled A_6b fabrication demand as this technology's demand driver instead "
-             "of multiplying by A_5b's DRI_Share/BF_BOF_Share/SCRAP_Share (i.e. treat this "
-             "tech's share as 1.0 everywhere, regardless of what A_5b reports for that "
-             "region/year/scenario). Unrelated to --green-grey-share-mode single-RES/"
-             "single-fossil/single-scrap, which instead pins tech_share_override inside "
-             "the CES-nest model (core_equation.py) for --run-model green-grey/"
-             "green-grey-scrap runs. Default: off (unchanged share-scaled behavior).",
     )
     parser.add_argument(
         "--grey-supply-source",
@@ -1989,45 +1664,14 @@ def main() -> None:
              "-- each technology its own (RES exempt); 'import_mix' -- every tonne i->j pays the "
              "average intensity of i's shipments to j; 'production_mix' -- every tonne from i pays "
              "the average intensity of i's production. Averages are solved inside the model. "
-             "Green-grey(-scrap) runs only; single-tech runs ignore it.",
-    )
-    parser.add_argument(
-        "--cbam-import-weight",
-        dest="cbam_import_weight",
-        type=float,
-        default=ms.CBAM_IMPORT_WEIGHT_DEFAULT,
-        metavar="W",
-        help="With --cbam-basis tech: share W in [0, 1] of the import-average CBAM in a blend with "
-             "the per-tech one -- every tonne of tech e from i to j pays gap * [(1-W) * ef_e,i + "
-             "W * ef_imp,ij], the export rebate blended alike (0 = per tech, default; 1 = import_mix). "
-             "Adds '_cbam-impw<pct>' to the cache key. See run/run_cbam_mix_sweep.py.",
-    )
-    parser.add_argument(
-        "--cbam-rebate-import-weight",
-        dest="cbam_rebate_import_weight",
-        type=float,
-        default=None,
-        metavar="W_R",
-        help="The export rebate's own import-average weight W_R in [0, 1]: rebate = rgap * "
-             "[(1-W_R) * ef_e,i + W_R * ef_imp,ij]. Default: the same as --cbam-import-weight. "
-             "A value different from it adds '_cbam-impw<pct>-rbw<pct>' to the cache key.",
-    )
-    parser.add_argument(
-        "--cbam-blend-basis",
-        dest="cbam_blend_basis",
-        choices=ms.CBAM_BLEND_BASES,
-        default=ms.CBAM_BLEND_BASIS_DEFAULT,
-        help="Which average --cbam-import-weight / --cbam-rebate-import-weight blend the per-tech "
-             "CBAM and rebate with: 'import_mix' (default, each exporter's shipments to the importer) "
-             "or 'production_mix' (the exporter's production). 'production_mix' tags the cache key "
-             "'_cbam-prodw<pct>' instead of '_cbam-impw<pct>'.",
+             "Adds '_cbam-imp'/'_cbam-prod' to the cache key for a non-default basis.",
     )
     parser.add_argument(
         "--calib-price-basis",
         dest="calib_price_basis",
         choices=ms.CALIB_PRICE_BASES,
         default=None,
-        help="Base-year price per region the demand side is calibrated at (R3 experiment, see "
+        help="Base-year price per region the demand side is calibrated at (see "
              "src/calib_prices.py). Default: 'mix_adjusted' for steel, 'unit_value' for goods "
              "without supply cost curves (plastics), which only support 'unit_value'. "
              "'mix_adjusted' -- product-mix-adjusted relative prices "
@@ -2058,15 +1702,17 @@ def main() -> None:
              "alpha/theta (1 = Option 2, default; 0 = Option 3 / cost). Adds '-l<100*LAMBDA>' to the cache key.",
     )
     parser.add_argument(
-        "--coalition",
-        nargs="+",
-        default=[],
-        metavar="REGION",
-        help=f"Regions that join {ms.COALITION_ANCHOR}'s carbon-policy regime, e.g. --coalition NEU CAZ JPN: "
-             f"each adopts {ms.COALITION_ANCHOR}'s CO2 price, so it pays the domestic carbon cost, charges "
-             "CBAM on imports and (with --export-subsidy) rebates exports exactly like "
-             f"{ms.COALITION_ANCHOR}, with no CBAM/rebate among members. Still subject to --co2price "
-             "(none/domestic/cbam). Appended to the cache key as '_coal-<2-letter codes>'.",
+        "--wedge-benchmark", dest="wedge_benchmark", choices=ms.CALIB_WEDGE_BENCHMARKS, default="mean",
+        help="'mix_adjusted' only: 'mean' (default) -- G = production-weighted mean of r_i/c_i, Gamma "
+             "averages 1; 'median' -- Gamma divided by its production-weighted median, so the median "
+             "region (China) is priced at its own cost. Adds '-gmed' to the cache key.",
+    )
+    parser.add_argument(
+        "--wedge-form", dest="wedge_form", choices=ms.CALIB_WEDGE_FORMS, default="mult",
+        help="'mix_adjusted' only: how the projection applies Gamma_i -- 'mult' (default) multiplies "
+             "every technology's curve by Gamma_i; 'add' shifts every curve by (Gamma_i - 1) * c_i EUR/t "
+             "(same base-year prices, cost-based green-grey gap). "
+             "Adds '-add' to the cache key.",
     )
     parser.add_argument(
         "--scrap-cap",
@@ -2076,41 +1722,6 @@ def main() -> None:
              f"/ {ms.SCRAP_PER_T_EAF} t scrap per t steel). Applies to green-grey-scrap only; "
              "default on. Capped runs carry '_scap' in the cache key; --no-scrap-cap gives the "
              "uncapped model.",
-    )
-    parser.add_argument(
-        "--hbi-market",
-        action="store_true",
-        help="Trade HBI on its own Armington market (domestic vs imported HBI) upstream of green "
-             "steel: green steel = TRACE EAF conversion cost + HBI bought, with each region's TRACE "
-             "'hbi' curve shared by its own green steel and its HBI exports. DRI ('driron') freight "
-             "and tariffs at the --calib-year. green-grey / green-grey-scrap only; adds '_hbi' to "
-             "the cache key.",
-    )
-    parser.add_argument(
-        "--hbi-import-surcharge",
-        type=float,
-        default=ms.HBI_IMPORT_SURCHARGE_DEFAULT,
-        help=f"Surcharge per t of imported HBI used in green steel, EUR/t, on top of freight and "
-             f"tariff (default {ms.HBI_IMPORT_SURCHARGE_DEFAULT:g}). A non-default value adds "
-             "'-s<value>' to the '_hbi' cache-key tag.",
-    )
-    parser.add_argument(
-        "--hbi-sigma-dom", type=float, default=None, metavar="SIGMA",
-        help="HBI only: CES elasticity between domestic and imported HBI (default: the steel "
-             "sigma_dom of the elasticity profile). A set value adds '-sd<value>' to the '_hbi' tag.",
-    )
-    parser.add_argument(
-        "--hbi-sigma-imp", type=float, default=None, metavar="SIGMA",
-        help="HBI only: CES elasticity between HBI import origins (default: the steel sigma_imp of "
-             "the elasticity profile). A set value adds '-si<value>' to the '_hbi' tag.",
-    )
-    parser.add_argument(
-        "--hbi-alpha",
-        choices=ms.HBI_ALPHA_MODES,
-        default="equal",
-        help="HBI import shares by origin: 'equal' (1/(n-1) for every origin, default) or 'steel' "
-        "(the calibrated steel shares of the run, so HBI trade follows base-year steel trade). "
-        "'steel' adds '-asteel' to the '_hbi' cache-key tag.",
     )
     parser.add_argument(
         "--calib-year",
@@ -2145,25 +1756,17 @@ def main() -> None:
     )
     parser.add_argument(
         "--model", action="store_true",
-        help="Run the model bundle. Combine with --viz to also draw the figures from "
-             "this run's results.",
-    )
-    parser.add_argument(
-        "--sensitivity", action="store_true",
-        help="Run the model bundle and the single-tech (single-res/single-fossil) elasticity "
-             "sensitivity sweep. Green-grey has no in-model sweep; for green-grey sensitivity, "
-             "generate caches at several --calib-year/--elasticity-profile values and compare them "
-             "with run/analyze_policy_sensitivity.py or src/viz_carbon_accounting.py/"
-             "src/viz_resource_shuffling.py --mode sensitivity.",
+        help="Run the model and write the cache. Combine with --viz to also draw the figures "
+             "from this run's results.",
     )
     parser.add_argument(
         "--viz", action="store_true",
         help="Generate the figures. On its own they come from an existing saved bundle; "
-             "combined with --model/--sensitivity they come from the run just performed.",
+             "combined with --model they come from the run just performed.",
     )
     parser.add_argument(
         "--all", action="store_true",
-        help="Run model, sensitivity and visualization (the same as passing no stage flag).",
+        help="Run the model and draw the figures (the same as passing no stage flag).",
     )
     parser.add_argument(
         "--excel",
@@ -2176,12 +1779,8 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    # Resolve the two per-good CLI defaults. Both flags default to None above purely so
-    # an explicitly-passed value can be told apart from "not given"; steel's historical
-    # defaults are unchanged.
-    if args.run_model is None:
-        args.run_model = "green-grey" if args.good != "steel" else "both"
-        print(f"--run-model not given; defaulting to '{args.run_model}' for good='{args.good}'.")
+    # Resolve the per-good share-mode default. The flag defaults to None above purely so
+    # an explicitly-passed value can be told apart from "not given".
     if args.green_grey_share_mode is None:
         args.green_grey_share_mode = (
             "single-fossil" if args.good != "steel" else ms.GREEN_GREY_SHARE_MODE
@@ -2197,8 +1796,8 @@ def main() -> None:
     global GOOD, output_dir
     GOOD = args.good
     if args.good != "steel":
-        # Keep each good's bundles/caches/figures in their own tree; steel stays at the
-        # historical outputs/<variant>/future/ path.
+        # Keep each good's bundles/caches/figures in their own tree; steel stays at
+        # outputs/output_no_cet/future/.
         output_dir = _model_dir / f"future_{args.good}"
         os.makedirs(output_dir, exist_ok=True)
     ms.check_region_set_for_good(args.region_set, args.good)
@@ -2220,23 +1819,7 @@ def main() -> None:
     print(f"CO2-intensity source: {ms.CO2_INT_SOURCE}")
     # And for the CBAM basis (solve drivers, cache key, meta).
     ms.CBAM_BASIS = args.cbam_basis
-    if not 0.0 <= args.cbam_import_weight <= 1.0:
-        parser.error("--cbam-import-weight must be in [0, 1]")
-    if args.cbam_import_weight > 0 and args.cbam_basis != "tech":
-        parser.error("--cbam-import-weight blends the per-tech and the import-average CBAM; it needs "
-                     "--cbam-basis tech (--cbam-basis import_mix is the weight-1 case)")
-    ms.CBAM_IMPORT_WEIGHT = args.cbam_import_weight
-    w_r = args.cbam_rebate_import_weight
-    if w_r is not None:
-        if not 0.0 <= w_r <= 1.0:
-            parser.error("--cbam-rebate-import-weight must be in [0, 1]")
-        if w_r > 0 and args.cbam_basis != "tech":
-            parser.error("--cbam-rebate-import-weight needs --cbam-basis tech")
-    ms.CBAM_REBATE_IMPORT_WEIGHT = w_r
-    ms.CBAM_BLEND_BASIS = args.cbam_blend_basis
-    print(f"CBAM basis: {ms.CBAM_BASIS}"
-          + (f" (import-average weight {ms.CBAM_IMPORT_WEIGHT:g})" if ms.CBAM_IMPORT_WEIGHT > 0 else "")
-          + (f", rebate import-average weight {w_r:g}" if w_r is not None else ""))
+    print(f"CBAM basis: {ms.CBAM_BASIS}")
     # And for the calibration price basis (recalibration below, cache key, meta).
     # calib_prices.recalibrate is steel-only (A_3h steel mix index, grey Steel-IQ curves),
     # so goods without supply cost curves keep the observed unit value.
@@ -2258,27 +1841,21 @@ def main() -> None:
     if not 0.0 <= args.wedge_lambda <= 1.0:
         parser.error("--wedge-lambda must be in [0, 1]")
     ms.CALIB_WEDGE_LAMBDA = args.wedge_lambda
+    if args.calib_price_basis != "mix_adjusted":
+        if args.wedge_benchmark != "mean":
+            parser.error("--wedge-benchmark needs --calib-price-basis mix_adjusted")
+        if args.wedge_form != "mult":
+            parser.error("--wedge-form needs --calib-price-basis mix_adjusted")
+    ms.CALIB_WEDGE_BENCHMARK = args.wedge_benchmark
+    ms.CALIB_WEDGE_FORM = args.wedge_form
     ms.SCRAP_CAP = args.scrap_cap
-    ms.HBI_MARKET = args.hbi_market
-    if args.hbi_import_surcharge < 0:
-        parser.error("--hbi-import-surcharge must be >= 0")
-    ms.HBI_IMPORT_SURCHARGE = args.hbi_import_surcharge
-    for name, v in (("--hbi-sigma-dom", args.hbi_sigma_dom), ("--hbi-sigma-imp", args.hbi_sigma_imp)):
-        if v is not None and (v <= 1.0):
-            parser.error(f"{name} must be > 1 (CES price index needs sigma != 1)")
-        if v is not None and not args.hbi_market:
-            parser.error(f"{name} needs --hbi-market")
-    ms.HBI_SIGMA_DOM = args.hbi_sigma_dom
-    ms.HBI_SIGMA_IMP = args.hbi_sigma_imp
-    if args.hbi_alpha != "equal" and not args.hbi_market:
-        parser.error("--hbi-alpha needs --hbi-market")
-    ms.HBI_ALPHA_MODE = args.hbi_alpha
     calib_prices.wedge_factor(args.price_wedge_path, 2030, 2022)  # fail early on a malformed path
     ms.PRICE_WEDGE_PATH = args.price_wedge_path
     print(f"Calibration price basis: {ms.CALIB_PRICE_BASIS}"
-          + (f" (wedge path: {ms.PRICE_WEDGE_PATH})" if ms.CALIB_PRICE_BASIS == "mix_adjusted" else ""))
+          + (f" (wedge path: {ms.PRICE_WEDGE_PATH}, benchmark: {ms.CALIB_WEDGE_BENCHMARK}, "
+             f"form: {ms.CALIB_WEDGE_FORM})" if ms.CALIB_PRICE_BASIS == "mix_adjusted" else ""))
 
-    global ELAS, PRICE_WEDGE, PRICE_WEDGE_CALIB_YEAR, HBI_TRADE_COST_YEARS
+    global ELAS, PRICE_WEDGE, PRICE_WEDGE_CALIB_YEAR, PRICE_WEDGE_COST
     _profiles = ms.ELASTICITY_PROFILES_BY_GOOD[args.good]
     if args.elasticity_profile not in _profiles:
         raise ValueError(
@@ -2288,26 +1865,17 @@ def main() -> None:
     ELAS = copy.deepcopy(_profiles[args.elasticity_profile])
     print(f"Using elasticity profile '{args.elasticity_profile}' for good='{args.good}': {ELAS}")
 
-    run_green_grey, run_green_grey_scrap, single_techs = _parse_run_model(args.run_model)
-    if ms.HBI_MARKET and (single_techs or not (run_green_grey or run_green_grey_scrap)):
-        parser.error("--hbi-market needs --run-model green-grey or green-grey-scrap (single-tech "
-                     "runs have no HBI market).")
-    # Both the (2-tech) green-grey and (3-tech) green-grey-scrap bundles share the same
+    run_green_grey, run_green_grey_scrap = _parse_run_model(args.run_model)
+    # The (2-tech) green-grey and (3-tech) green-grey-scrap bundles share the same
     # _run_green_grey_bundle()/_save_bundle_outputs() machinery below, distinguished only
-    # by this folder name and the include_scrap flag -- they're never both requested in
-    # the same invocation (_parse_run_model returns them mutually exclusively), so each
-    # accumulates in its own outputs/<variant>/future/<bundle_name>/ folder across
-    # separate runs rather than overwriting the other.
-    run_green_grey_bundle = run_green_grey or run_green_grey_scrap
+    # by this folder name and the include_scrap flag, so each accumulates in its own
+    # outputs/output_no_cet/future/<bundle_name>/ folder.
     green_grey_bundle_name = "green_grey_scrap" if run_green_grey_scrap else "green_grey"
-    run_model_stage, run_sensitivity_stage, run_viz_stage = _parse_run_stage(args)
+    run_model_stage, run_viz_stage = _parse_run_stage(args)
 
     projection_years = [int(year.strip()) for year in str(args.projection_years).split(",") if year.strip()]
     if not projection_years:
         raise ValueError("--projection-years must contain at least one year")
-
-    if run_sensitivity_stage and not single_techs:
-        print("[WARN] The --sensitivity sweep only applies to single-tech runs (--run-model single-res/single-fossil/single-scrap/both); a green-grey-only run will be model-only.")
 
     # --- Load calibration cache (for this good's and elasticity profile's own calibration, if it has one) ---
     cache, cache_path, params_base_yr = _load_calibration(
@@ -2323,41 +1891,18 @@ def main() -> None:
         selected_scenarios = _get_selected_scenarios(args.scenario_PkBudg)
     print(f"Running scenarios: {selected_scenarios}")
 
-    # Sanity check: ensure cached parameter tuple matches expected variant shape
-    if not isinstance(params_base_yr, (list, tuple)):
-        raise RuntimeError(f"Unexpected cache structure: {cache_path} -> {type(params_base_yr)}")
-    if len(params_base_yr) <= LEVELS_IDX:
+    # Sanity check: the cached parameters are (alpha, theta_ces, base_levels).
+    if not isinstance(params_base_yr, (list, tuple)) or len(params_base_yr) != LEVELS_IDX + 1:
         raise RuntimeError(
-            "Calibration cache does not contain the expected parameter tuple for the chosen "
-            f"model variant '{MODEL_VARIANT}'. Cache at {cache_path} contains a tuple of length "
-            f"{len(params_base_yr)} but variant '{MODEL_VARIANT}' expects at least {LEVELS_IDX + 1} "
-            "elements (alpha, theta, ... , base_levels).\n"
-            "Please run run_history_validation.py with MODEL_VARIANT set to the desired variant "
-            "(or set MODEL_VARIANT_DEFAULT accordingly) so the validation cache is created for that variant."
+            f"Unexpected calibration parameters in {cache_path}: expected a (alpha, theta_ces, "
+            "base_levels) tuple. Re-run run_history_validation.py to rebuild the cache."
         )
     base_levels_base_yr = params_base_yr[LEVELS_IDX]
     regions             = cache[ms.CACHE_KEY_REGIONS]
     print(f"Model regions ({len(regions)}): {sorted(regions)}")
 
-    # --coalition: validated against the model regions, then set process-wide like
-    # CBAM_BASIS (solve drivers, cache key, meta).
-    coalition = sorted({r.strip().upper() for r in args.coalition if r.strip()})
-    unknown = [r for r in coalition if r not in regions]
-    if unknown:
-        raise ValueError(f"--coalition: unknown region(s) {unknown} for --region-set {args.region_set}; "
-                         f"choose from {sorted(regions)}.")
-    if ms.COALITION_ANCHOR not in regions and coalition:
-        raise ValueError(f"--coalition needs the anchor region {ms.COALITION_ANCHOR} in the model regions.")
-    if ms.COALITION_ANCHOR in coalition:
-        print(f"[WARN] --coalition: {ms.COALITION_ANCHOR} is the anchor and always in the regime; ignoring it.")
-        coalition.remove(ms.COALITION_ANCHOR)
-    ms.COALITION = tuple(coalition)
-    ms.COALITION_KEY_TAG = ms.coalition_key_tag(coalition, regions)
-    if coalition:
-        print(f"Carbon-policy coalition with {ms.COALITION_ANCHOR}: {coalition} (cache-key tag '{ms.COALITION_KEY_TAG}')")
-
     # --- Load drivers ---
-    needs_scrap = run_green_grey_scrap or "scrap" in single_techs
+    needs_scrap = run_green_grey_scrap
     if args.grey_supply_source is None and ms.good_has_supply_curves(args.good):
         # Scrap-EAF has no GSCT equivalent, so a scrap-including run needs a Steel-IQ source
         # -- auto-select 'steel_iq' rather than defaulting to GREY_SUPPLY_SOURCE_DEFAULT
@@ -2373,18 +1918,15 @@ def main() -> None:
         good=args.good,
         grey_total_curve=ms.grey_total_curve_active(args.green_grey_share_mode, args.grey_supply_source, run_green_grey),
     )
-    # --- Calibration price basis (R3 experiment): recalibrate the calibration year ---
+    # --- Calibration price basis: recalibrate the calibration year ---
     if ms.CALIB_PRICE_BASIS != "unit_value":
         if not str(args.calib_year).isdigit():
             raise ValueError(f"--calib-price-basis {ms.CALIB_PRICE_BASIS} needs a specific --calib-year "
                              f"(e.g. 2022), not '{args.calib_year}'.")
-        if run_sensitivity_stage:
-            print("[WARN] --sensitivity sweeps load their own validation-cache calibrations and do not "
-                  f"apply --calib-price-basis {ms.CALIB_PRICE_BASIS}.")
         calib_year_int = int(args.calib_year)
         recal = calib_prices.recalibrate(
             ms.CALIB_PRICE_BASIS, calib_year=calib_year_int, region_set=args.region_set,
-            regions=regions, elasticities=ELAS, variant=MODEL_VARIANT,
+            regions=regions, elasticities=ELAS,
             grey_fits=raw_inputs.grey_exp_curve_fits,
         )
         params_base_yr = recal.params
@@ -2392,6 +1934,7 @@ def main() -> None:
         if ms.CALIB_PRICE_BASIS == "mix_adjusted":
             PRICE_WEDGE = recal.wedge
             PRICE_WEDGE_CALIB_YEAR = calib_year_int
+            PRICE_WEDGE_COST = recal.cost
         diag_dir = output_dir / "calib_prices"
         os.makedirs(diag_dir, exist_ok=True)
         # Tag non-default grey supply sources: the costs c_i (and so Gamma_i) depend on them, and
@@ -2400,169 +1943,27 @@ def main() -> None:
         avg_tag = "_gavg" if ms.CALIB_WEDGE_AVG and ms.CALIB_PRICE_BASIS == "mix_adjusted" else ""
         if ms.CALIB_PRICE_BASIS == "mix_adjusted" and ms.CALIB_WEDGE_LAMBDA != 1.0:
             avg_tag += f"_l{round(ms.CALIB_WEDGE_LAMBDA * 100):03d}"
+        if ms.CALIB_PRICE_BASIS == "mix_adjusted" and ms.CALIB_WEDGE_BENCHMARK == "median":
+            avg_tag += "_gmed"
+        if ms.CALIB_PRICE_BASIS == "mix_adjusted" and ms.CALIB_WEDGE_FORM == "add":
+            avg_tag += "_add"
         diag_path = diag_dir / f"calib_prices_{ms.CALIB_PRICE_BASIS}_{args.region_set}_cal-{calib_year_int}{gs_tag}{avg_tag}.csv"
         recal.diagnostics.to_csv(diag_path)
         print(f"\nRecalibrated {calib_year_int} at '{ms.CALIB_PRICE_BASIS}' prices (diagnostics: {diag_path}):")
         print(recal.diagnostics.round(3).to_string())
 
-    # --- HBI market inputs (--hbi-market): HBI curves, EAF cost, DRI trade costs ---
-    hbi_inputs = None
-    if ms.HBI_MARKET:
-        hbi_inputs = load_hbi_market_inputs(args.region_set, regions, args.calib_year)
-        HBI_TRADE_COST_YEARS = hbi_inputs.trade_cost_years
-        tct = hbi_inputs.trade_cost_table
-        print(f"\nHBI market on: DRI trade costs from {HBI_TRADE_COST_YEARS} "
-              f"(median {tct['tc'].median():.3f}; {int(tct['freight_filled'].sum())}/{len(tct)} pairs "
-              f"with median-filled freight, {int(tct['tariff_filled'].sum())} with median-filled tariff); "
-              f"import surcharge {ms.HBI_IMPORT_SURCHARGE:g} EUR/t; HBI sigma_dom "
-              f"{ms.HBI_SIGMA_DOM if ms.HBI_SIGMA_DOM is not None else str(ELAS['sigma_dom']) + ' (steel)'}, "
-              f"sigma_imp {ms.HBI_SIGMA_IMP if ms.HBI_SIGMA_IMP is not None else str(ELAS['sigma_imp']) + ' (steel)'}.")
-
     scenario_drivers = build_future_scenario_drivers(raw_inputs, regions, selected_scenarios)
-    # The model bundle and the sensitivity sweeps share one horizon: whatever
-    # --projection-years resolved to above. 
     proj_yrs = projection_years
     print(f"\nProjection years: {proj_yrs[0]}–{proj_yrs[-1]} ({len(proj_yrs)} steps)")
-
-    # Reduced years for sensitivity sweeps to speed up execution
-    PROJECTION_YEARS = projection_years
-
-    def compute_sensitivity_diagnostics(fdfs, years=None):
-        """Compute requested diagnostics from a single scenario fdfs dict.
-
-        Returns a dict of DataFrames: supply/demand summary, import/domestic shares
-        per region and per-technology, and import prices per region/tech.
-        """
-        yrs = years or PROJECTION_YEARS
-        diag = {}
-        try:
-            qsc = fdfs.get("qsc", pd.DataFrame())
-            qdc = fdfs.get("qdc", pd.DataFrame())
-            qd = fdfs.get("qd", pd.DataFrame())
-            qm = fdfs.get("qm", pd.DataFrame())
-            qd_e = fdfs.get("qd_e", pd.DataFrame())
-            qm_e = fdfs.get("qm_e", pd.DataFrame())
-            pm_e = fdfs.get("pm_e", pd.DataFrame())
-
-            # Absolute supply / demand and gap by year
-            sup = (qsc[qsc["year"].isin(yrs)]["production"].groupby(qsc["year"]).sum()
-                   .rename("supply").reset_index()) if not qsc.empty else pd.DataFrame()
-            dem = (qdc[qdc["year"].isin(yrs)]["q_tot"].groupby(qdc["year"]).sum()
-                   .rename("demand").reset_index()) if not qdc.empty else pd.DataFrame()
-            if not sup.empty or not dem.empty:
-                sd = pd.merge(sup, dem, left_on="year", right_on="year", how="outer").fillna(0.0)
-                sd["gap_supply_minus_demand"] = sd["supply"] - sd["demand"]
-            else:
-                sd = pd.DataFrame()
-            diag["supply_demand_gap"] = sd
-
-            # import vs dom share per region per technology (from qd_e / qm_e)
-            if qd_e is not None and not qd_e.empty and qm_e is not None and not qm_e.empty:
-                qd_e_f = qd_e[qd_e["year"].isin(yrs)].rename(columns={"region": "i", "q_dom_e": "qd_e"})
-                qm_e_f = qm_e[qm_e["year"].isin(yrs)].rename(columns={"region": "i", "q_imp_e": "qm_e"})
-                merged = pd.merge(qd_e_f, qm_e_f, on=["e", "i", "year"], how="outer").fillna(0.0)
-                merged["imp_share"] = merged["qm_e"] / (merged["qd_e"] + merged["qm_e"] + 1e-12)
-                diag["imp_vs_dom_region_tech"] = merged
-            else:
-                diag["imp_vs_dom_region_tech"] = pd.DataFrame()
-
-            # imp vs dom per region overall
-            if qd is not None and not qd.empty and qm is not None and not qm.empty:
-                qd_f = qd[qd["year"].isin(yrs)].rename(columns={"i": "region", "q_dom": "qd"})
-                qm_f = qm[qm["year"].isin(yrs)].rename(columns={"i": "region", "q_imp": "qm"})
-                merged2 = pd.merge(qd_f, qm_f, on=["region", "year"], how="outer").fillna(0.0)
-                merged2["imp_share"] = merged2["qm"] / (merged2["qd"] + merged2["qm"] + 1e-12)
-                diag["imp_vs_dom_region"] = merged2
-            else:
-                diag["imp_vs_dom_region"] = pd.DataFrame()
-
-            # imp vs dom overall
-            if not qd.empty and not qm.empty:
-                total_qd = qd[qd["year"].isin(yrs)]["q_dom"].groupby(qd["year"]).sum().rename("qd").reset_index()
-                total_qm = qm[qm["year"].isin(yrs)]["q_imp"].groupby(qm["year"]).sum().rename("qm").reset_index()
-                totm = pd.merge(total_qd, total_qm, on="year", how="outer").fillna(0.0)
-                totm["imp_share"] = totm["qm"] / (totm["qd"] + totm["qm"] + 1e-12)
-                diag["imp_vs_dom_overall"] = totm
-            else:
-                diag["imp_vs_dom_overall"] = pd.DataFrame()
-
-            # import price per region per technology
-            if pm_e is not None and not pm_e.empty:
-                pme = pm_e[pm_e["year"].isin(yrs)].rename(columns={"region": "i", "price_imp_e": "pm_e"})
-                diag["imp_price_region_tech"] = pme
-            else:
-                diag["imp_price_region_tech"] = pd.DataFrame()
-        except Exception as exc:
-            print(f"  [WARN] compute_sensitivity_diagnostics failed: {exc}")
-        return diag
-
-    def _projection_year_suffix(years):
-        yrs = sorted({int(year) for year in (years or PROJECTION_YEARS)})
-        return "-" + "-".join(str(year) for year in yrs)
-
-    def _flatten_sensitivity_diagnostics_for_csv(nested_diagnostics, metadata_columns):
-        frames = []
-
-        def walk(node, path):
-            if isinstance(node, dict) and node and all(isinstance(value, pd.DataFrame) or value is None for value in node.values()):
-                metadata = dict(zip(metadata_columns, path))
-                for diagnostic_name, frame in node.items():
-                    if isinstance(frame, pd.DataFrame) and not frame.empty:
-                        flat = frame.copy()
-                        for key, value in metadata.items():
-                            flat[key] = value
-                        flat["diagnostic_name"] = diagnostic_name
-                        flat["diagnostic_row"] = range(len(flat))
-                        frames.append(flat)
-                    else:
-                        frames.append(pd.DataFrame([{
-                            **metadata,
-                            "diagnostic_name": diagnostic_name,
-                            "diagnostic_row": pd.NA,
-                            "__empty__": True,
-                        }]))
-                return
-
-            if isinstance(node, dict):
-                for key, value in node.items():
-                    walk(value, path + [key])
-
-        walk(nested_diagnostics, [])
-        if not frames:
-            return pd.DataFrame()
-
-        result = pd.concat(frames, ignore_index=True, sort=False)
-        preferred = list(metadata_columns) + ["diagnostic_name", "diagnostic_row"]
-        remaining = [column for column in result.columns if column not in preferred]
-        return result[preferred + remaining]
-
-    def _write_sensitivity_diagnostics(base_dir, stem, nested_diagnostics, years, metadata_columns):
-        os.makedirs(base_dir, exist_ok=True)
-        year_suffix = _projection_year_suffix(years)
-        pkl_path = base_dir / f"sensitivity_diagnostics_{stem}{year_suffix}.pkl"
-        csv_path = base_dir / f"sensitivity_diagnostics_{stem}{year_suffix}.csv"
-
-        with open(pkl_path, "wb") as fh:
-            pickle.dump(nested_diagnostics, fh)
-
-        csv_frame = _flatten_sensitivity_diagnostics_for_csv(nested_diagnostics, metadata_columns)
-        csv_frame.to_csv(csv_path, index=False)
-
-        print(f"  Saved sensitivity diagnostics: {pkl_path}")
-        print(f"  Saved sensitivity diagnostics CSV: {csv_path}")
-        return pkl_path, csv_path
 
     green_grey_scenarios_dfs = {}
     green_grey_active_scenario = None
     green_grey_active_dfs = None
     sensitivity_results = {}
-    if run_green_grey_bundle and run_model_stage:
-        green_grey_proj_yrs = proj_yrs if run_model_stage else PROJECTION_YEARS
-        if green_grey_proj_yrs != proj_yrs:
-            print(f"Using reduced projection years for {green_grey_bundle_name} bundle: {green_grey_proj_yrs}")
+    if run_model_stage:
         green_grey_scenarios_dfs = _run_green_grey_bundle(
             scenario_drivers=scenario_drivers,
-            proj_yrs=green_grey_proj_yrs,
+            proj_yrs=proj_yrs,
             params_base_yr=params_base_yr,
             base_levels_base_yr=base_levels_base_yr,
             regions=regions,
@@ -2575,7 +1976,6 @@ def main() -> None:
             carbon_price_bound=args.co2price_bound,
             include_scrap=run_green_grey_scrap,
             good=args.good,
-            hbi_inputs=hbi_inputs,
         )
         # Find first available scenario (handles carbon pricing suffixes)
         green_grey_active_scenario = scenario_drivers.scenario_run_order[0]
@@ -2594,155 +1994,9 @@ def main() -> None:
         # Update the active scenario name to match what we found
         green_grey_active_scenario = active_scenario_key
 
-    single_tech_scenarios_dfs = {}
-    if single_techs and (run_model_stage or run_viz_stage):
-        if run_viz_stage and not run_model_stage:
-            single_tech_scenarios_dfs, _ = _load_bundle_outputs(
-                output_dir / "single_tech" / "cache", "single_tech",
-                run_model=args.run_model,
-                co2price_mode=args.co2price,
-                alpha_green=args.alpha_green,
-                green_grey_share_mode=args.green_grey_share_mode,
-                projection_years=projection_years,
-                export_subsidy_enabled=args.export_subsidy,
-                export_subsidy_pct=args.export_subsidy_pct,
-                scenario_pkbudg=args.scenario_PkBudg,
-                calib_year=args.calib_year,
-                elasticity_profile=args.elasticity_profile,
-                elasticities=ELAS,
-                carbon_price_bound=args.co2price_bound,
-                grey_supply_source=args.grey_supply_source,
-                single_tech_full_demand=args.single_tech_full_demand,
-            )
-        else:
-            single_tech_scenarios_dfs = _run_single_tech_bundle(
-                raw_inputs=raw_inputs,
-                regions=regions,
-                params_base_yr=params_base_yr,
-                base_levels_base_yr=base_levels_base_yr,
-                proj_yrs=proj_yrs,
-                techs=single_techs,
-                alpha_green_mode=args.alpha_green,
-                co2price_mode=args.co2price,
-                green_grey_share_mode=args.green_grey_share_mode,
-                export_subsidy_enabled=args.export_subsidy,
-                export_subsidy_pct=args.export_subsidy_pct,
-                scenarios=selected_scenarios,
-                carbon_price_bound=args.co2price_bound,
-                single_tech_full_demand=args.single_tech_full_demand,
-            )
-
-    # Single-tech sensitivity sweeps (reduced years) — run if requested
-    if single_techs and run_sensitivity_stage:
-        single_sens_results = {}
-        single_sens_diags = {}
-        _sweep_calibs: dict = {}  # profile name -> calibrated params tuple, loaded once per profile
-        for tech in single_techs:
-            try:
-                st_drivers = build_single_tech_future_drivers(
-                    raw_inputs, regions, tech=tech, scenarios=selected_scenarios,
-                    full_demand=args.single_tech_full_demand,
-                )
-            except Exception as exc:
-                print(f"  Skipping single-tech sensitivities for {tech} (driver build failed): {exc}")
-                continue
-            if not st_drivers or not st_drivers.scenario_run_order:
-                print(f"  No single-tech scenarios for {tech}; skipping sensitivities.")
-                continue
-            st_active = st_drivers.scenario_run_order[0]
-            single_sens_results[tech] = {}
-            single_sens_diags[tech] = {}
-            # Parameters to sweep for single-tech runs
-            st_params = {
-                "sigma_dom": SENSITIVITY_VALUES.get("sigma_dom", []),
-                "sigma_imp": SENSITIVITY_VALUES.get("sigma_imp", []),
-                "eta_s": SENSITIVITY_VALUES.get("eta_s", []),
-                "eps_d": SENSITIVITY_VALUES.get("eps_d", []),
-            }
-            for param, values in st_params.items():
-                single_sens_results[tech].setdefault(param, {})
-                single_sens_diags[tech].setdefault(param, {})
-                print(f"\n{'='*60}\n  Single-tech sensitivities: {tech}  param={param}  {values}\n{'='*60}")
-                for val in values:
-                    # reuse central if equals baseline
-                    if param in ELAS and val == ELAS.get(param):
-                        print(f"    {param}={val} → reuse central single-tech run if available")
-                        single_sens_results[tech][param][val] = single_tech_scenarios_dfs.get(f"{st_active}_SINGLE_{tech}", {})
-                        single_sens_diags[tech][param][val] = compute_sensitivity_diagnostics(single_sens_results[tech][param][val], years=PROJECTION_YEARS)
-                        continue
-                    elas_ov = {**ELAS, param: val} if param in ELAS else {**ELAS}
-                    # A calibration-relevant elasticity (sigma_imp/sigma_dom) also changes the shares
-                    # backed out from base-year data, so use that profile's own calibration; eps_d/eta_s
-                    # don't enter the calibration and keep the current one.
-                    sens_params, sens_base_levels = params_base_yr, base_levels_base_yr
-                    if param in ms.CALIBRATION_ELASTICITY_KEYS:
-                        sens_profile = next((n for n, p in ms.elasticity_profiles_for(args.good).items() if p == elas_ov), None)
-                        if sens_profile is None:
-                            print(f"    [WARN] No elasticity profile matches {param}={val} on top of '{args.elasticity_profile}'; "
-                                  f"running on the current calibration (benchmark not preserved).")
-                        else:
-                            if sens_profile not in _sweep_calibs:
-                                _sweep_calibs[sens_profile] = _load_calibration(sens_profile, args.calib_year, args.region_set, good=args.good)[2]
-                            sens_params = _sweep_calibs[sens_profile]
-                            sens_base_levels = sens_params[LEVELS_IDX]
-                    key = f"{st_active}__{param}={val}__SINGLE_{tech}"
-                    print(f"    Running {key} (years={PROJECTION_YEARS})")
-                    res = _run_scenario(
-                        key,
-                        PROJECTION_YEARS,
-                        sens_params,
-                        sens_base_levels,
-                        regions,
-                        hbi_exp_curve_fits=raw_inputs.hbi_exp_curve_fits,
-                        grey_exp_curve_fits=raw_inputs.grey_exp_curve_fits,
-                        grey_ef=raw_inputs.grey_ef,
-                        scrap_ef=raw_inputs.scrap_ef,
-                        driver_qdc=st_drivers.demand_by_scenario.get(st_active),
-                        green_grey_nest_override="none",
-                        alpha_green_mode_override=args.alpha_green,
-                        trade_tech=tech,
-                        elas_override=elas_ov,
-                        cbam_enabled=True,  # Sensitivity runs use CBAM by default
-                        green_grey_share_mode_override=args.green_grey_share_mode,
-                        export_subsidy_enabled=args.export_subsidy,
-                        export_subsidy_pct=args.export_subsidy_pct,
-                        carbon_price_bound=args.co2price_bound,
-                    )
-                    # Print diagnostics for single-tech sensitivity runs
-                    qsc = res.get("qsc")
-                    qdc = res.get("qdc")
-                    q_ij = res.get("q_ij")
-                    qm = res.get("qm")
-
-                    if all(df is not None and not df.empty for df in [qsc, qdc, q_ij, qm]):
-                        sum_qsc = float(qsc["production"].sum())
-                        sum_qdc = float(qdc["q_tot"].sum())
-                        sum_q_ij = float(q_ij["quantity"].sum())
-                        sum_qm = float(qm["q_imp"].sum())
-
-                        print(f"\n--- Diagnostics ---")
-                        print(f"  sum of all qsc:   {sum_qsc:,.3f}")
-                        print(f"  sum of all qdc:   {sum_qdc:,.3f}")
-                        print(f"  sum of all q_ij:  {sum_q_ij:,.3f}")
-                        print(f"  sum of all qm:    {sum_qm:,.3f}")
-
-                    single_sens_results[tech][param][val] = res
-                    single_sens_diags[tech][param][val] = compute_sensitivity_diagnostics(res, years=PROJECTION_YEARS)
-
-        # persist single-tech diagnostics
-        try:
-            _write_sensitivity_diagnostics(
-                output_dir / "single_tech",
-                "single_tech",
-                single_sens_diags,
-                PROJECTION_YEARS,
-                ["trade_tech", "sensitivity_parameter", "sensitivity_value"],
-            )
-        except Exception as exc:
-            print(f"  [WARN] Could not write single-tech sensitivity diagnostics: {exc}")
 
     if run_viz_stage and not run_model_stage:
-        if run_green_grey_bundle and not green_grey_scenarios_dfs:
+        if not green_grey_scenarios_dfs:
             green_grey_scenarios_dfs, sensitivity_results = _load_bundle_outputs(
                 output_dir / green_grey_bundle_name / "cache", green_grey_bundle_name,
                 run_model=args.run_model,
@@ -2775,7 +2029,6 @@ def main() -> None:
             ),
             region_csv=REGION_CSV,
             geojson_cache=GEOJSON_CACHE,
-            model_variant=MODEL_VARIANT,
             target_scenario=green_grey_active_scenario,
             steel_exp_curve_fits=raw_inputs.hbi_exp_curve_fits,
             supply_base_levels=(None if ms.good_has_supply_curves(args.good)
@@ -2797,45 +2050,6 @@ def main() -> None:
             elasticities=ELAS,
             carbon_price_bound=args.co2price_bound,
             grey_supply_source=args.grey_supply_source,
-        )
-
-    if single_tech_scenarios_dfs:
-        _save_bundle_outputs(
-            bundle_name="single_tech",
-            scenarios_dfs=single_tech_scenarios_dfs,
-            sensitivity_results={},
-            proj_yrs=proj_yrs,
-            regions=regions,
-            bundle_dir=output_dir / "single_tech" / "cache",
-            cache_path=cache_path,
-            fab_file=ms.model_input_path(
-                ms.region_set_file("FAB_DEMAND", args.region_set, args.good)
-            ),
-            region_csv=REGION_CSV,
-            geojson_cache=GEOJSON_CACHE,
-            model_variant=MODEL_VARIANT,
-            target_scenario=next(iter(single_tech_scenarios_dfs)),
-            steel_exp_curve_fits=raw_inputs.hbi_exp_curve_fits,
-            supply_base_levels=(None if ms.good_has_supply_curves(args.good)
-                                else base_levels_base_yr),
-            supply_eta=ELAS.get("eta_s"),
-            write_cache=run_model_stage,
-            write_excel=run_model_stage and args.excel,
-            generate_figures=run_viz_stage,
-            run_model=args.run_model,
-            co2price_mode=args.co2price,
-            alpha_green=args.alpha_green,
-            green_grey_share_mode=args.green_grey_share_mode,
-            projection_years=projection_years,
-            export_subsidy_enabled=args.export_subsidy,
-            export_subsidy_pct=args.export_subsidy_pct,
-            scenario_pkbudg=args.scenario_PkBudg,
-            calib_year=args.calib_year,
-            elasticity_profile=args.elasticity_profile,
-            elasticities=ELAS,
-            carbon_price_bound=args.co2price_bound,
-            grey_supply_source=args.grey_supply_source,
-            single_tech_full_demand=args.single_tech_full_demand,
         )
 
     print("\nDone.")

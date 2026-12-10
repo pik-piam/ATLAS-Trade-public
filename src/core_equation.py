@@ -1,4 +1,4 @@
-"""Unified model solver for CET and no-CET variants.
+"""Steel trade model solver (Armington-CES with a green/grey(/scrap) CES nest).
 
 This module implements the Mixed Complementarity Problem (MCP) formulation for the
 steel trade model with support for both per-technology (green vs grey) and aggregate
@@ -28,7 +28,6 @@ Usage Example
         params=(df_alpha, df_theta_ces, df_base_levels),
         drivers={"green_grey_nest": "ces", "supply_curves_by_tech": {...}},
         elasticities={"sigma_tech": 3.0, ...},
-        variant="no_cet"
     )
     # Access per-tech flows:
     q_ij_tech = result["q_ij_e"]  # [e,i,j] matrix
@@ -37,20 +36,14 @@ Usage Example
 
 from __future__ import annotations
 
-import math
 import sys
-from typing import Literal
 import pandas
 
 from config import model_settings as ms
-from policy import (compute_carbon_policy, compute_cbam_gaps, cbam_basis_from_drivers, cbam_blend_basis_from_drivers,
-                    cbam_import_weight_from_drivers, cbam_rebate_import_weight_from_drivers)
+from policy import compute_carbon_policy, compute_cbam_gaps, cbam_basis_from_drivers
 from gamspy import Container, Options, Set, Alias, Parameter, Variable, Equation, Model, Sum
-from gamspy.math import exp as gexp
 from utils.model_pdf import append_equations_to_tex, export_model_to_pdf
 from supply_curves import curve_class_for, group_curves_by_type
-
-ModelVariant = Literal["cet", "no_cet"]
 
 # =============================================================
 # DRI Share Data Loading (for data-driven green/grey split)
@@ -376,55 +369,50 @@ def _zero_beta_flags(df_beta_dom, df_beta_imp, regions, techs=("fossil", "RES"))
     return zero_beta_dom, zero_beta_imp, imp_zero_everywhere, zero_qsc_e
 
 
-def _single_tech_carbon_policy(drivers, regions, base_levels, year, scenario):
-    """(carbon_price_dict, cbam_dict, export_subsidy_dict) for the single-aggregate solvers,
-    picked by drivers["trade_tech"]: scrap runs use scrap-EAF's own emission factor
-    (compute_carbon_policy's scrap_carbon_policy), RES runs are carbon-exempt (as RES is
-    in the multi-tech model), anything else (fossil, or no trade_tech) the fossil basis.
-    drivers["cbam_basis"] is ignored here: with one good, the import-mix and production-mix
-    averages are that good's own emission factor, i.e. the "tech" basis."""
-    carbon_price_dict, cbam_dict, _, export_subsidy_dict, scrap_policy = compute_carbon_policy(
+def _aggregate_carbon_policy(drivers, regions, base_levels, year, scenario):
+    """(carbon_price_dict, cbam_dict, export_subsidy_dict) for the single-aggregate solver
+    (history validation): one good on the fossil basis. drivers["cbam_basis"] is ignored
+    here: with one good, the averaged bases equal that good's own emission factor."""
+    carbon_price_dict, cbam_dict, _, export_subsidy_dict, _ = compute_carbon_policy(
         drivers, regions, base_levels, year, scenario
     )
-    trade_tech = str(drivers.get("trade_tech", "")).strip().lower()
-    if trade_tech in ("scrap", "eaf", "scrap_eaf"):
-        return scrap_policy["carbon_price"], scrap_policy["cbam_matrix"], scrap_policy["export_subsidy"]
-    if trade_tech in ("res", "hbi"):
-        return (
-            {reg: 0.0 for reg in carbon_price_dict},
-            {k: 0.0 for k in cbam_dict},
-            {k: 0.0 for k in export_subsidy_dict},
-        )
     return carbon_price_dict, cbam_dict, export_subsidy_dict
 
 
-def solve_trade_model(year, regions, params, drivers, elasticities, variant: ModelVariant = "cet",
-                       export_diagnostics: bool = False, log_dir=None, verbose: bool = True):
-    """Route to the appropriate solver (CET or no-CET).
+def _unpack_params(params):
+    """(df_alpha, df_theta_ces, base_levels) from a calibrated parameter tuple; a technology
+    column in df_alpha (per-tech alpha) is reduced to its first technology."""
+    if len(params) != 3:
+        raise ValueError(f"Expected a (df_alpha, df_theta_ces, base_levels) parameter tuple, got {len(params)} elements.")
+    df_alpha, df_theta_ces, base_levels = params
+    if "e" in df_alpha.columns:
+        df_alpha = df_alpha[df_alpha["e"] == df_alpha["e"].iloc[0]].copy()
+    return df_alpha, df_theta_ces, base_levels
+
+
+def solve_trade_model(year, regions, params, drivers, elasticities,
+                      export_diagnostics: bool = False, log_dir=None, verbose: bool = True):
+    """Solve the steel trade model for one year.
+
+    drivers["green_grey_nest"] selects the formulation: "ces" (default for projections) is the
+    per-technology green/grey(/scrap) CES nest (_solve_trade_model_ces); "none" is the
+    single-aggregate Armington-CES model used for history validation
+    (_solve_trade_model_aggregate).
 
     Parameters
         year (int): Target year for the projection/calibration.
         regions (list[str]): List of region codes (e.g., ["CHA", "EUR", "USA"]).
-        params (tuple): Model parameters; format varies by variant.
+        params (tuple): Calibrated parameters (df_alpha, df_theta_ces, base_levels).
         drivers (dict): Scenario drivers (demand paths, supply curves, green/grey nest mode).
-        elasticities (dict): Substitution and supply elasticities.please
-        variant (ModelVariant, optional): "cet" or "no_cet". Default: "cet".
-        export_diagnostics (bool, optional): If True, the no_cet/CES solve path exports the
-            model's LaTeX/PDF equation documentation for this call. Default False: this is a
-            pure I/O side-effect that depends only on the equation *structure* for the
-            current variant/nest, not on the data (year, drivers) going into a particular
-            solve, so regenerating it on every call (the historical default) is redundant --
-            callers that want the documentation refreshed should pass True on one call (e.g.
-            the first solve of a run), not every call. See run_future_scenarios.py /
-            run_history_validation.py for the pattern.
-        log_dir (str | Path | None, optional): If None (default), solve without a PATH
-            solver log file (matching the cet/legacy no_cet paths, which have never written
-            one). If provided, write a per-call log file under this directory instead of the
-            single shared hardcoded path used historically by the no_cet/CES path.
-        verbose (bool, optional): If True (default), pass the PATH solver's console
-            transcript through to stdout, matching historical behavior. Set False to
-            suppress it -- useful for batch/loop callers that don't want hundreds of solver
-            transcripts printed.
+        elasticities (dict): Substitution and supply elasticities.
+        export_diagnostics (bool, optional): If True, the CES solve path exports the model's
+            LaTeX/PDF equation documentation for this call. It depends only on the equation
+            structure, so callers pass True on one call per run (e.g. the first solve), not
+            every call. Default False.
+        log_dir (str | Path | None, optional): If given, write a per-call PATH solver log file
+            under this directory. Default None (no log file).
+        verbose (bool, optional): If True (default), pass the PATH solver's console transcript
+            through to stdout.
 
     Returns
         dict: Solver output with:
@@ -437,24 +425,23 @@ def solve_trade_model(year, regions, params, drivers, elasticities, variant: Mod
             - Other diagnostic fields
 
     Raises
-        ValueError: If variant not in {"cet", "no_cet"} or unsupported green_grey_nest.
+        ValueError: For an unsupported green_grey_nest.
     """
-    if variant == "cet":
-        return _solve_trade_model_cet(year, regions, params, drivers, elasticities,
-                                       export_diagnostics=export_diagnostics, log_dir=log_dir, verbose=verbose)
-    if variant == "no_cet":
-        return _solve_trade_model_no_cet(year, regions, params, drivers, elasticities,
-                                          export_diagnostics=export_diagnostics, log_dir=log_dir, verbose=verbose)
-    raise ValueError(f"Unsupported variant '{variant}'. Use 'cet' or 'no_cet'.")
+    tech_nest = str(drivers.get("green_grey_nest", ms.VALIDATION_GREEN_GREY_NEST)).strip().lower()
+    if tech_nest in {"none", "original", "legacy"}:
+        return _solve_trade_model_aggregate(year, regions, params, drivers, elasticities)
+    if tech_nest != "ces":
+        raise ValueError("Unsupported green_grey_nest. Use 'none' or 'ces'.")
+    return _solve_trade_model_ces(year, regions, params, drivers, elasticities,
+                                  export_diagnostics=export_diagnostics, log_dir=log_dir, verbose=verbose)
 
 
-def _solve_trade_model_no_cet(year, regions, params, drivers, elasticities,
-                               export_diagnostics: bool = False, log_dir=None, verbose: bool = True):
-    """Solve the no-CET steel trade model with optional per-technology (green/grey) nesting.
+def _solve_trade_model_ces(year, regions, params, drivers, elasticities,
+                           export_diagnostics: bool = False, log_dir=None, verbose: bool = True):
+    """Solve the steel trade model with the per-technology (green/grey(/scrap)) CES nest.
 
-    This is the main solver formulating the MCP problem using GAMSPy. It supports:
-    - Aggregate-only trade flows (legacy "none" mode)
-    - CES per-tech nesting (nonlinear with a shared sigma_tech elasticity)
+    This is the main solver formulating the MCP problem using GAMSPy (CES per-tech nesting,
+    nonlinear with a shared sigma_tech elasticity).
 
     Per-Technology (green vs grey) Structure (when tech_nest="ces"):
         1. Supply: psc_e[e,i] = scale * cost * exp(rate * qsc_e[e,i] / 1e6)
@@ -486,16 +473,12 @@ def _solve_trade_model_no_cet(year, regions, params, drivers, elasticities,
     Parameters
         year (int): Target year (used for logging/identification).
         regions (list[str]): Region codes.
-        params (tuple): (df_alpha, df_theta_ces, base_levels) or (df_alpha, df_theta_ces, ..., ..., base_levels).
+        params (tuple): (df_alpha, df_theta_ces, base_levels).
         drivers (dict): Contains "green_grey_nest", "supply_curves_by_tech", "exp_supply_curves", etc.
         elasticities (dict): {"sigma_dom", "sigma_imp", "sigma_tech", "eta_s", "eps_d", ...}
-        export_diagnostics (bool, optional): See solve_trade_model(). Default False -- this
-            path is the only one that ever does this, and it used to run unconditionally on
-            every call; now it's off by default and callers opt in per-call.
-        log_dir (str | Path | None, optional): See solve_trade_model(). Default None (no log
-            file, matching the cet/legacy no_cet paths).
-        verbose (bool, optional): See solve_trade_model(). Default True (matches historical
-            always-print-to-stdout behavior).
+        export_diagnostics (bool, optional): See solve_trade_model(). Default False.
+        log_dir (str | Path | None, optional): See solve_trade_model(). Default None.
+        verbose (bool, optional): See solve_trade_model(). Default True.
 
     Returns
         dict: Solver results including:
@@ -506,32 +489,14 @@ def _solve_trade_model_no_cet(year, regions, params, drivers, elasticities,
             - "_tech_demand_ratio": Diagnostic metric
             - Other fields (pdc, pe, carbon_policy, etc.)
 
-    Note: Called from solve_trade_model() after routing by variant.
+    Note: Called from solve_trade_model() for green_grey_nest="ces".
     """
     from gamspy import Container, Set, Alias, Parameter, Variable, Equation, Model, Sum
-    from gamspy.math import exp as gexp
 
-    tech_nest = str(drivers.get("green_grey_nest", ms.VALIDATION_GREEN_GREY_NEST)).strip().lower()
-    if tech_nest in {"none", "original", "legacy"}:
-        return _solve_trade_model_no_cet_legacy(year, regions, params, drivers, elasticities,
-                                                 export_diagnostics=export_diagnostics, log_dir=log_dir, verbose=verbose)
-    if tech_nest != "ces":
-        raise ValueError("Unsupported green_grey_nest. Use 'none' or 'ces'.")
-
-    if len(params) == 3:
-        df_alpha, df_theta_ces, base_levels = params
-    elif len(params) == 5:
-        df_alpha, df_theta_ces, _, _, base_levels = params
-    else:
-        raise ValueError("Unexpected no-CET parameter tuple length.")
-
-    if "e" in df_alpha.columns:
-        df_alpha = df_alpha[df_alpha["e"] == df_alpha["e"].iloc[0]].copy()
+    tech_nest = "ces"
+    df_alpha, df_theta_ces, base_levels = _unpack_params(params)
 
     alpha_green_mode = str(drivers.get("alpha_green_mode", "historic")).strip().lower()
-    trade_tech = str(drivers.get("trade_tech", "")).strip().lower()
-    if trade_tech == "res" and alpha_green_mode in {"homogeneous"}:
-        df_alpha = _homogeneous_alpha(df_alpha, regions)
 
     # Technology dimension is built from whichever tech keys the caller populated in
     # drivers["supply_curves_by_tech"], in a fixed canonical order (fossil, RES, scrap
@@ -555,21 +520,6 @@ def _solve_trade_model_no_cet(year, regions, params, drivers, elasticities,
         scrap_cap_mt = float(scrap_cap_mt)
         if not scrap_cap_mt > 0.0:
             raise ValueError(f"drivers['scrap_cap_Mt'] must be positive, got {scrap_cap_mt}.")
-
-    # HBI market (drivers["hbi_market"], built by src/hbi_market.py; None = off): RES steel
-    # is then made from HBI bought on its own Armington market plus a flat EAF conversion
-    # cost, instead of following the RES supply curve -- see the HBI block below.
-    hbi_market = drivers.get("hbi_market")
-    if hbi_market is not None:
-        if "RES" not in active_techs:
-            raise ValueError("drivers['hbi_market'] is set but 'RES' is not an active technology.")
-        _hbi_missing = {
-            key: [reg for reg in regions if reg not in hbi_market[key]]
-            for key in ("supply_curves", "conversion_cost")
-        }
-        _hbi_missing = {k: v for k, v in _hbi_missing.items() if v}
-        if _hbi_missing:
-            raise ValueError(f"drivers['hbi_market'] does not cover every region: {_hbi_missing}.")
 
     eps = 1e-8
     # Characteristic scales based on your data
@@ -605,19 +555,12 @@ def _solve_trade_model_no_cet(year, regions, params, drivers, elasticities,
     # below are zeroed and replaced by one charge per tonne for all techs from i,
     # gap[i,j] * ef_avg, with ef_avg an endogenous variable (eq_ef_avg below). Only
     # switched on when some gap is nonzero -- otherwise every basis charges nothing.
-    # drivers["cbam_import_weight"] w blends the "tech" basis with the import average:
-    # per-tech charges are scaled by (1 - w) and w * gap * ef_imp is added (avg_share = w;
-    # avg_share = 1 for the pure averaged bases). The export rebate has its own weight
-    # (drivers["cbam_rebate_import_weight"], default = the CBAM's): rebate_share. Which
-    # average the weights blend with is drivers["cbam_blend_basis"] (import_mix default, or
-    # production_mix).
+    # avg_share / rebate_share: share of the averaged charge in the CBAM / export rebate --
+    # 0 for the "tech" basis, 1 for the averaged bases (the per-tech charges below are
+    # scaled by 1 - share).
     cbam_basis = cbam_basis_from_drivers(drivers)
-    cbam_import_weight = cbam_import_weight_from_drivers(drivers)
-    rebate_import_weight = cbam_rebate_import_weight_from_drivers(drivers)
-    cbam_blend_basis = cbam_blend_basis_from_drivers(drivers)
     if cbam_basis == "tech":
-        avg_share, rebate_share = cbam_import_weight, rebate_import_weight
-        avg_basis = cbam_blend_basis if max(avg_share, rebate_share) > 0 else None
+        avg_basis, avg_share, rebate_share = None, 0.0, 0.0
     else:
         avg_basis, avg_share, rebate_share = cbam_basis, 1.0, 1.0
     cbam_gap_dict, rebate_gap_dict = compute_cbam_gaps(drivers, regions, year)
@@ -1051,8 +994,6 @@ def _solve_trade_model_no_cet(year, regions, params, drivers, elasticities,
     }
     supply_equations = []
     for tech in active_techs:
-        if tech == "RES" and hbi_market is not None:
-            continue  # RES is priced by eq_supply_res_hbi (HBI block below) instead
         curve_groups = group_curves_by_type(curve_instances_by_tech[tech])
         for curve_cls, group in curve_groups.items():
             region_names = sorted(group.keys())
@@ -1064,196 +1005,6 @@ def _solve_trade_model_no_cet(year, regions, params, drivers, elasticities,
                 price_shift=mu_scrap if tech == "scrap" else None,
             )
             supply_equations.append(eq)
-
-    # ---------------------------------------------------------------------------------
-    # HBI market. TRACE's integrated green-steel curve is its HBI curve plus a flat EAF
-    # conversion cost on the same quantity axis (1 t HBI per t steel), so the HBI curve is
-    # the scarce resource shared by a region's own green steel and its HBI exports:
-    #   supply          ph[i]  = HBI_curve_i(qh[i])                  (no carbon price)
-    #   clearing        qh[i]  = qhd[i] + sum_j qh_ij[i,j]
-    #   Armington       qhd/qhm split of the composite qhc with the steel theta_ces[j];
-    #                   imports by origin with shares alpha_h (equal 1/(n-1), or the steel
-    #                   ones with hbi_market["alpha_mode"] == "steel"), delivered
-    #                   price ph[i] * (1 + tc_h[i,j]) + s_h (DRI freight + tariff, plus a
-    #                   flat surcharge per t of imported HBI)
-    #   tonnes          qhd[j] + sum_i qh_ij[i,j] = kappa * qsc_e[RES,j]  (pins qhc)
-    #   cost per tonne  phb[j] = HBI spending / HBI tonnes (incl. freight and tariffs paid)
-    #   green steel     psc_e[RES,i] = c_eaf[i] + kappa * phb[i]  (replaces the RES curve)
-    # Unnormalised CES as for steel: the leaves (qhd, qh_ij) are tonnes, qhc/qhm are
-    # composites. With no HBI trade, phb = ph and RES follows the old combined curve.
-    # The bilateral flows are not model variables: qh_ij is the closed-form CES demand
-    #   qh_ij[i,j] = qhm[j] * alpha_h[i,j] * (phm[j] / (ph[i] * (1 + tc_h[i,j]) + s_h))^sig_h_imp
-    # substituted into the three equations that sum over it. Same equilibrium, n(n-1) fewer
-    # rows -- what keeps ATLAS (27 regions) within the PATH license's 2500-row limit.
-    hbi_supply_equations = []
-    if hbi_market is not None:
-        kappa = float(hbi_market.get("hbi_per_t_steel", 1.0))
-        surcharge = float(hbi_market.get("import_surcharge", 0.0))
-        # HBI elasticities: the driver's (--hbi-sigma-dom/-imp, tagged in the cache key), else
-        # steel's sigma_dom/sigma_imp.
-        sig_h_dom_val = hbi_market.get("sigma_dom")
-        sig_h_imp_val = hbi_market.get("sigma_imp")
-        sig_h_dom_val = float(
-            sig_h_dom_val if sig_h_dom_val is not None else elasticities["sigma_dom"]
-        )
-        sig_h_imp_val = float(
-            sig_h_imp_val if sig_h_imp_val is not None else elasticities["sigma_imp"]
-        )
-        hbi_curves = {
-            reg: curve_class_for(hbi_market["supply_curves"][reg]["type"])(**hbi_market["supply_curves"][reg]["params"])
-            for reg in regions
-        }
-        _c_eaf = {reg: float(hbi_market["conversion_cost"][reg]) for reg in regions}
-        _tc_h = {(o, d): float(hbi_market["trade_cost"].get((o, d), 0.0)) for o in regions for d in regions if o != d}
-        # Club HBI tariff (climate club --hbi-club-tariff): an extra ad-valorem tariff on HBI
-        # that club members import from non-members; hbi_market["club_members"] is set per
-        # state by club_policy (EUR included).
-        _club_tariff = float(hbi_market.get("club_tariff") or 0.0)
-        if _club_tariff:
-            _club = set(hbi_market.get("club_members") or ())
-            for (o, d) in _tc_h:
-                if d in _club and o not in _club:
-                    _tc_h[(o, d)] += _club_tariff
-        _theta = df_theta_ces.set_index("j")["delta_dom"].to_dict()
-
-        kappa_p = Parameter(m, "hbi_per_t", records=kappa, description="t HBI per t green steel")
-        s_h = Parameter(m, "hbi_import_surcharge", records=surcharge, description="Surcharge per t of imported HBI, EUR/t")
-        sig_h_dom = Parameter(m, "sig_hbi_dom", records=sig_h_dom_val, description="CES elasticity between domestic and imported HBI")
-        sig_h_imp = Parameter(m, "sig_hbi_imp", records=sig_h_imp_val, description="CES elasticity between HBI import origins")
-        c_eaf = Parameter(m, "c_eaf", domain=[i], records=[[reg, v] for reg, v in _c_eaf.items()], description="EAF conversion cost of HBI into green steel, EUR/t")
-        tc_h = Parameter(m, "tc_hbi", domain=[i, j], records=[[o, d, v] for (o, d), v in _tc_h.items()], description="HBI trade cost (DRI freight + tariff, ad-valorem)")
-        # HBI import shares by origin: equal (default) or the calibrated steel shares
-        # (hbi_market["alpha_mode"] == "steel", --hbi-alpha steel), i.e. HBI trade then follows
-        # the base-year steel trade relationships.
-        alpha_mode = str(hbi_market.get("alpha_mode") or "equal")
-        if alpha_mode == "steel":
-            _a = {
-                (str(o), str(d)): float(v)
-                for o, d, v in df_alpha[["i", "j", "alpha"]].itertuples(index=False)
-            }
-            _alpha_h = {(o, d): _a.get((o, d), 0.0) for (o, d) in _tc_h}
-        elif alpha_mode == "equal":
-            _alpha_h = {(o, d): 1.0 / (len(regions) - 1) for (o, d) in _tc_h}
-        else:
-            raise ValueError(
-                f"Unknown hbi_market['alpha_mode'] {alpha_mode!r}; use 'equal' or 'steel'."
-            )
-        alpha_h = Parameter(
-            m,
-            "alpha_hbi",
-            domain=[i, j],
-            records=[[o, d, v] for (o, d), v in _alpha_h.items()],
-            description="HBI import preference shares by origin",
-        )
-
-        ph = Variable(m, "ph", domain=[i], type="positive", description="HBI producer price, EUR/t")
-        qh = Variable(m, "qh", domain=[i], type="positive", description="HBI production")
-        qhd = Variable(m, "qhd", domain=[j], type="positive", description="Domestic HBI used, tonnes")
-        qhm = Variable(m, "qhm", domain=[j], type="positive", description="HBI import composite")
-        qhc = Variable(m, "qhc", domain=[j], type="positive", description="HBI composite (domestic + imports)")
-        phm = Variable(m, "phm", domain=[j], type="positive", description="HBI import price index")
-        phc = Variable(m, "phc", domain=[j], type="positive", description="HBI composite price index")
-        phb = Variable(m, "phb", domain=[j], type="positive", description="Average price paid per tonne of HBI used, EUR/t")
-
-        for v in [ph, phm, phc, phb]:
-            v.lo[r] = 1e-4
-        for v in [qh, qhd, qhm, qhc]:
-            v.lo[r] = 1e-4 / Q_SCALE
-        if tech_share_override is not None and any(zero_qsc_e[("RES", reg)] for reg in regions):
-            # A RES share forced to 0 lets RES output (and so HBI use) go to exactly 0.
-            for v in [qh, qhd, qhm, qhc]:
-                v.lo[r] = 0.0
-
-        # Warm start from the initial RES split: HBI price on the curve at that output.
-        _ph0 = {}
-        for reg in regions:
-            q_res0 = float(base_levels["QSC0"][reg]) / Q_SCALE * tech_shares["RES"]
-            curve = hbi_curves[reg]
-            if curve.orientation == "price_of_qty":
-                p0 = curve.evaluate(qty_mt=max(q_res0 * Q_SCALE / 1e6, 1e-6))
-            else:
-                p0 = curve.base_price
-            _ph0[reg] = max(float(p0), 1.0)
-            th = float(_theta.get(reg, 0.8))
-            ph.l[reg] = _ph0[reg]
-            phb.l[reg] = _ph0[reg]
-            phc.l[reg] = _ph0[reg]
-            qh.l[reg] = kappa * q_res0
-            qhc.l[reg] = kappa * q_res0
-            qhd.l[reg] = kappa * q_res0 * th
-            qhm.l[reg] = kappa * q_res0 * (1 - th)
-            # Under an averaged CBAM basis RES draws the averaged rebate too: start it from the
-            # region's highest carbon cost on top, as the per-tech warm start above does.
-            _cp_res = (max(float(carbon_price_dict.get(reg, 0.0)), float(carbon_price_dict_scrap.get(reg, 0.0)))
-                       if cbam_avg else 0.0)
-            psc_e.l["RES", reg] = _c_eaf[reg] + kappa * _ph0[reg] + _cp_res
-            pd_e.l["RES", reg] = psc_e.l["RES", reg]
-        for d in regions:
-            phm.l[d] = sum(
-                _alpha_h[(o, d)] * (_ph0[o] * (1 + _tc_h[(o, d)]) + surcharge)
-                for o in regions
-                if o != d
-            ) / max(sum(_alpha_h[(o, d)] for o in regions if o != d), 1e-12)
-
-        p_ref_h = Parameter(
-            m,
-            "hbi_p_ref",
-            records=sum(_ph0.values()) / len(_ph0),
-            description="Reference HBI price for the CES price indices, EUR/t",
-        )
-
-        for curve_cls, group in group_curves_by_type(hbi_curves).items():
-            region_set = Set(m, f"rh_{curve_cls.fit_model}", domain=r, records=sorted(group.keys()))
-            hbi_supply_equations.append(curve_cls.build_group_equation(
-                m, f"eq_hbi_supply_{curve_cls.fit_model}", group, region_set, ph, qh,
-                q_scale=Q_SCALE, description=f"{curve_cls.fit_model} HBI supply curve",
-            ))
-
-        hbi_delivered = ph[i] * (1 + tc_h[i, j]) + s_h
-        hbi_flow = qhm[j] * alpha_h[i, j] * ((phm[j] + eps) / (hbi_delivered + eps)) ** sig_h_imp
-
-        eq_hbi_mkt = Equation(m, "eq_hbi_mkt", domain=[i], description="HBI market clearing: production = domestic use + exports")
-        eq_hbi_mkt[i] = qh[i] == qhd[i] + Sum(j.where[j != i], hbi_flow)
-
-        eq_hbi_ces_dom = Equation(m, "eq_hbi_ces_dom", domain=[j], description="Domestic HBI demand (CES)")
-        eq_hbi_ces_dom[j] = qhd[j] == qhc[j] * theta_ces[j] * ((phc[j] + eps) / (ph[j] + eps)) ** sig_h_dom
-
-        eq_hbi_ces_imp = Equation(m, "eq_hbi_ces_imp", domain=[j], description="HBI import demand (CES)")
-        eq_hbi_ces_imp[j] = qhm[j] == qhc[j] * (1 - theta_ces[j]) * ((phc[j] + eps) / (phm[j] + eps)) ** sig_h_dom
-
-        eq_hbi_pc_def = Equation(m, "eq_hbi_pc_def", domain=[j], description="HBI composite price index")
-        # Both HBI price indices are written in prices relative to a fixed reference p_ref
-        # (the mean starting HBI price) and scaled back: identical values, but the powers
-        # (price)^(1-sigma) stay near 1. In absolute prices they underflow to 0 for high
-        # elasticities (560^-39 ~ 1e-107 at sigma_imp = 40), and GAMS then fails on
-        # 0^(1/(1-sigma)) ("x**y, x=0, y<0") before PATH starts.
-        eq_hbi_pc_def[j] = phc[j] == p_ref_h * (
-            theta_ces[j] * (ph[j] / p_ref_h) ** (1 - sig_h_dom)
-            + (1 - theta_ces[j]) * (phm[j] / p_ref_h) ** (1 - sig_h_dom)
-        ) ** (1 / (1 - sig_h_dom))
-
-        eq_hbi_pm_def = Equation(m, "eq_hbi_pm_def", domain=[j], description="HBI import price index")
-        eq_hbi_pm_def[j] = phm[j] == p_ref_h * (
-            Sum(
-                i.where[i != j],
-                alpha_h[i, j] * ((hbi_delivered + eps) / p_ref_h) ** (1 - sig_h_imp),
-            )
-        ) ** (1 / (1 - sig_h_imp))
-
-        eq_hbi_tonnes = Equation(m, "eq_hbi_tonnes", domain=[j], description="HBI tonnes used (domestic + imported) = kappa * green steel output")
-        eq_hbi_tonnes[j] = qhd[j] + Sum(i.where[i != j], hbi_flow) == kappa_p * qsc_e["RES", j]
-
-        # Ratio form with eps terms, as eq_ef_avg: defined (= ph) even if HBI use is ~0.
-        eq_hbi_cost = Equation(m, "eq_hbi_cost", domain=[j], description="Average price paid per tonne of HBI, incl. freight, tariffs and import surcharge")
-        eq_hbi_cost[j] = phb[j] == (
-            (ph[j] * qhd[j] + Sum(i.where[i != j], hbi_delivered * hbi_flow) + eps * ph[j])
-            / (qhd[j] + Sum(i.where[i != j], hbi_flow) + eps)
-        )
-
-        e_res = e_tech_set["RES"]
-        eq_supply_res_hbi = Equation(m, "eq_supply_res_hbi", domain=[e_res, i], description="Green steel cost = EAF conversion + HBI bought")
-        eq_supply_res_hbi[e_res, i] = psc_e[e_res, i] == c_eaf[i] + kappa_p * phb[i] + carbon_price_tech[e_res, i]
-        supply_equations.append(eq_supply_res_hbi)
 
     # per-tech market clearing (EQUALITY to enforce exact clearing, no slack)
     eq_mkt_qsc_e = Equation(m, "eq_mkt_qsc_e", domain=[e, i], description="Per-technology market clearing equation for produced goods")
@@ -1410,10 +1161,7 @@ def _solve_trade_model_no_cet(year, regions, params, drivers, elasticities,
     # Every supply-curve group here is matched to price (psc_e), never quantity --
     # regardless of a curve's own orientation (price-of-qty or qty-of-price), because
     # eq_mkt_qsc_e (below) always separately and independently owns qsc_e via market
-    # clearing. (This is not true of every solver variant in this file -- the
-    # deprecated CET path's eq_qsc_sup_exp matches quantity instead, precisely because
-    # it lacks an independent market-clearing equation; see SupplyCurve.orientation's
-    # docstring in src/supply_curves.py.)
+    # clearing (see SupplyCurve.orientation's docstring in src/supply_curves.py).
     for eq in supply_equations:
         mcp_matches[eq] = psc_e
     mcp_matches[eq_mkt_qsc_e] = qsc_e
@@ -1431,18 +1179,7 @@ def _solve_trade_model_no_cet(year, regions, params, drivers, elasticities,
         mcp_matches[eq_ef_avg] = ef_avg             # Averaged CBAM basis (ef_imp / ef_prod)
     if mu_scrap is not None:
         mcp_matches[eq_scrap_cap] = mu_scrap        # Global scrap cap <-> scarcity rent
-    if hbi_market is not None:
-        for eq in hbi_supply_equations:
-            mcp_matches[eq] = ph                    # HBI supply curve <-> HBI price
-        mcp_matches[eq_hbi_mkt] = qh                # HBI clearing <-> HBI production
-        mcp_matches[eq_hbi_ces_dom] = qhd
-        mcp_matches[eq_hbi_ces_imp] = qhm
-        mcp_matches[eq_hbi_pc_def] = phc
-        mcp_matches[eq_hbi_pm_def] = phm
-        mcp_matches[eq_hbi_tonnes] = qhc            # HBI tonnage closure pins the composite
-        mcp_matches[eq_hbi_cost] = phb
-
-    model = Model(m, "SteelTrade_NoCET", problem="MCP", matches=mcp_matches)
+    model = Model(m, "SteelTrade", problem="MCP", matches=mcp_matches)
 
     # Export to PDF (before solving) -- structural documentation of the equation set, not
     # data-dependent, so callers doing many solves in a loop (e.g. the climate-club ABM) can
@@ -1450,7 +1187,7 @@ def _solve_trade_model_no_cet(year, regions, params, drivers, elasticities,
     if export_diagnostics:
         export_model_to_pdf(
             model=model,  # ✅ Pass the Model object (not Container m
-            filename="trade_model_equations_RES-fossil_no_CET",
+            filename="trade_model_equations_RES-fossil",
             output_dir="outputs/latex",
             compile_pdf=False,
         )
@@ -1473,12 +1210,9 @@ def _solve_trade_model_no_cet(year, regions, params, drivers, elasticities,
             equation_objects.extend([eq_pm_e_def, eq_qij_dem])
             if cbam_avg:
                 equation_objects.append(eq_ef_avg)
-            if hbi_market is not None:
-                equation_objects.extend([*hbi_supply_equations, eq_hbi_mkt, eq_hbi_ces_dom, eq_hbi_ces_imp,
-                                         eq_hbi_pc_def, eq_hbi_pm_def, eq_hbi_tonnes, eq_hbi_cost])
             append_equations_to_tex(
                 output_dir="outputs/latex",
-                filename="trade_model_equations_RES-fossil_no_CET",
+                filename="trade_model_equations_RES-fossil",
                 equations=equation_objects,
             )
         except Exception as exc:
@@ -1518,53 +1252,6 @@ def _solve_trade_model_no_cet(year, regions, params, drivers, elasticities,
                 f"Scrap cap violated in {year}: scrap-EAF output {_scrap_mt:.3f} Mt > cap {scrap_cap_mt:.3f} Mt."
             )
         mu_scrap_level = float(mu_scrap.records["level"].iloc[0])
-
-    # HBI market reporting (tonnes, EUR/t): per region, and bilateral flows.
-    hbi_table = qh_ij_table = None
-    if hbi_market is not None:
-        def _lvl(var, col):
-            return var.records.set_index(col)["level"].reindex(regions).fillna(0.0)
-
-        # Bilateral flows from the solved levels, by the same CES demand as hbi_flow above.
-        _ph, _phm, _qhm = _lvl(ph, "i"), _lvl(phm, "j"), _lvl(qhm, "j")
-        _f = pandas.DataFrame([(o, d) for o in regions for d in regions if o != d], columns=["i", "j"])
-        _f["p_prod"] = [float(_ph[o]) for o in _f["i"]]
-        _f["p_surcharge"] = surcharge
-        _f["p_deliv"] = [p * (1 + _tc_h[(o, d)]) + surcharge for p, o, d in zip(_f["p_prod"], _f["i"], _f["j"])]
-        _f["quantity"] = [
-            float(_qhm[d])
-            * _alpha_h[(o, d)]
-            * ((float(_phm[d]) + eps) / (pdl + eps)) ** sig_h_imp_val
-            * Q_SCALE
-            for o, d, pdl in zip(_f["i"], _f["j"], _f["p_deliv"])
-        ]
-        qh_ij_table = _f[["i", "j", "quantity", "p_prod", "p_surcharge", "p_deliv"]].reset_index(drop=True)
-
-        _imp_t = _f.groupby("j")["quantity"].sum().reindex(regions).fillna(0.0)
-        _imp_v = (_f["quantity"] * _f["p_deliv"]).groupby(_f["j"]).sum().reindex(regions).fillna(0.0)
-        _exp_t = _f.groupby("i")["quantity"].sum().reindex(regions).fillna(0.0)
-        _dom_t = _lvl(qhd, "j") * Q_SCALE
-        _res = qsc_e.records[qsc_e.records["e"] == "RES"].set_index("i")["level"].reindex(regions).fillna(0.0) * Q_SCALE
-        _used = _dom_t + _imp_t
-        hbi_table = pandas.DataFrame({
-            "region": regions,
-            "green_steel": _res.values,                      # t RES steel produced
-            "hbi_used": _used.values,                        # = kappa * green_steel
-            "hbi_own": _dom_t.values,                        # own HBI used at home
-            "hbi_imports": _imp_t.values,
-            "hbi_exports": _exp_t.values,
-            "hbi_production": (_lvl(qh, "i") * Q_SCALE).values,
-            "own_hbi_share": (_dom_t / _used.where(_used > 0)).values,
-            "hbi_price": _lvl(ph, "i").values,               # producer price on the HBI curve
-            "hbi_cost": _lvl(phb, "j").values,               # average paid per t, incl. freight/tariff
-            "hbi_import_price": (_imp_v / _imp_t.where(_imp_t > 0)).values,
-            "hbi_import_price_index": _lvl(phm, "j").values,
-            "c_eaf": [_c_eaf[reg] for reg in regions],
-        })
-        _bal = (hbi_table["hbi_used"] - kappa * hbi_table["green_steel"]).abs().max()
-        if _bal > 1e-3 * max(1.0, float(hbi_table["green_steel"].max())):
-            import warnings
-            warnings.warn(f"HBI tonnage closure violated by up to {_bal:.3g} t.", RuntimeWarning)
 
     # DIAGNOSTIC: Compute CO2 emissions by region from fossil (and, when active, scrap)
     # production and their respective emission factors. RES is excluded -- exempt (0)
@@ -1700,8 +1387,7 @@ def _solve_trade_model_no_cet(year, regions, params, drivers, elasticities,
 
     # CBAM / rebate actually charged per tonne, {(e, i, j): EUR/t}: the per-tech dicts
     # (RES exempt) scaled by (1 - avg_share), plus avg_share * gap * solved ef_avg for every
-    # traded tech (RES included). avg_share is 0 for "tech", 1 for the averaged bases and
-    # cbam_import_weight for a blend.
+    # traded tech (RES included). avg_share is 0 for "tech" and 1 for the averaged bases.
     _cbam_e, _rebate_e = {}, {}
     cbam_ef_avg = None
     _tech_share = 1.0 - avg_share if cbam_avg else 1.0
@@ -1776,10 +1462,6 @@ def _solve_trade_model_no_cet(year, regions, params, drivers, elasticities,
         # psc_e for scrap); both None when no cap was given.
         "scrap_cap_Mt": scrap_cap_mt,
         "mu_scrap": mu_scrap_level,
-        # HBI market (None when drivers["hbi_market"] is off): per-region HBI balance and
-        # prices, and bilateral HBI flows -- see the HBI block above.
-        "hbi": hbi_table,
-        "qh_ij": qh_ij_table,
         "carbon_policy": {
             "carbon_price": carbon_price_dict,
             "cbam_matrix": cbam_dict,
@@ -1789,7 +1471,7 @@ def _solve_trade_model_no_cet(year, regions, params, drivers, elasticities,
             # computes these from the CBAM file's SCRAP-EAF column, regardless of
             # whether "scrap" is an active technology this solve -- so they carry real
             # values even in a 2-tech (fossil/RES) solve, for downstream consumers
-            # (e.g. club_payoff.py) to read unconditionally. They are NOT wired into
+            # to read unconditionally. They are NOT wired into
             # this solve's own equations unless "scrap" in active_techs, though (see
             # carbon_price_tech/cbam_param_tech/export_subsidy_tech above).
             "carbon_price_scrap": carbon_price_dict_scrap,
@@ -1800,9 +1482,6 @@ def _solve_trade_model_no_cet(year, regions, params, drivers, elasticities,
             # cbam_matrix*/export_subsidy* dicts above are the per-tech reference values,
             # NOT what was charged -- read these instead.
             "cbam_basis": cbam_basis,
-            "cbam_import_weight": cbam_import_weight,  # import-average share of a "tech" blend
-            "cbam_rebate_import_weight": rebate_import_weight,  # the export rebate's share
-            "cbam_blend_basis": cbam_blend_basis,  # the average the weights blend with
             "cbam_tech": _cbam_e,
             "export_subsidy_tech": _rebate_e,
             # Solved average emission factor (tCO2/t): {(i, j): ef} for import_mix, {i: ef}
@@ -1816,30 +1495,14 @@ def _solve_trade_model_no_cet(year, regions, params, drivers, elasticities,
     }
 
 
-def _solve_trade_model_no_cet_legacy(year, regions, params, drivers, elasticities,
-                                      export_diagnostics: bool = False, log_dir=None, verbose: bool = True):
-    # export_diagnostics/log_dir/verbose accepted for signature uniformity with
-    # solve_trade_model()'s other variants -- this legacy path has never done LaTeX/PDF
-    # export or written a solver log file, so these are no-ops here (see core_equation.py's
-    # module docstring / the no_cet CES path for where they actually take effect).
+def _solve_trade_model_aggregate(year, regions, params, drivers, elasticities):
+    """Single-aggregate Armington-CES model (no technology dimension), used for history
+    validation (green_grey_nest="none")."""
 
     if drivers.get("scrap_cap_Mt") is not None:
         raise ValueError("The global scrap cap (drivers['scrap_cap_Mt']) is only supported in the CES model.")
 
-    if len(params) == 3:
-        df_alpha, df_theta_ces, base_levels = params
-    elif len(params) == 5:
-        df_alpha, df_theta_ces, _, _, base_levels = params
-    else:
-        raise ValueError("Unexpected no-CET parameter tuple length.")
-
-    if "e" in df_alpha.columns:
-        df_alpha = df_alpha[df_alpha["e"] == df_alpha["e"].iloc[0]].copy()
-
-    alpha_green_mode = str(drivers.get("alpha_green_mode", "historic")).strip().lower()
-    trade_tech = str(drivers.get("trade_tech", "")).strip().lower()
-    if trade_tech == "res" and alpha_green_mode in {"homogeneous"}:
-        df_alpha = _homogeneous_alpha(df_alpha, regions)
+    df_alpha, df_theta_ces, base_levels = _unpack_params(params)
 
     eps = 1e-8
     Q_SCALE = ms.Q_SCALE  # see config/model_settings.py
@@ -1869,7 +1532,7 @@ def _solve_trade_model_no_cet_legacy(year, regions, params, drivers, elasticitie
     )
 
     scenario = drivers.get("scenario", None)
-    carbon_price_dict, cbam_dict, export_subsidy_dict = _single_tech_carbon_policy(
+    carbon_price_dict, cbam_dict, export_subsidy_dict = _aggregate_carbon_policy(
         drivers, regions, base_levels, year, scenario
     )
 
@@ -2013,7 +1676,7 @@ def _solve_trade_model_no_cet_legacy(year, regions, params, drivers, elasticitie
     else:
         mcp_matches[eq_qdc_dem] = qdc
 
-    model = Model(m, "SteelTrade_NoCET", problem="MCP", matches=mcp_matches)
+    model = Model(m, "SteelTrade", problem="MCP", matches=mcp_matches)
     model.solve(solver="PATH")
 
     # Physical tonnes received per region (qd is domestic tonnes in the single-tech
@@ -2025,7 +1688,7 @@ def _solve_trade_model_no_cet_legacy(year, regions, params, drivers, elasticitie
     tonnes_recv_df = pandas.DataFrame({"i": regions, "q_tot": tonnes_recv.values * Q_SCALE})
 
     # Prices per tonne and money flows (post-solve reporting), one tech label for the run.
-    _tech = trade_tech or "agg"
+    _tech = "agg"
 
     def _long(records, cols):
         out = records[cols + ["level"]].copy()
@@ -2078,258 +1741,3 @@ def _solve_trade_model_no_cet_legacy(year, regions, params, drivers, elasticitie
         },
     }
 
-
-def _solve_trade_model_cet(year, regions, params, drivers, elasticities,
-                            export_diagnostics: bool = False, log_dir=None, verbose: bool = True):
-    # export_diagnostics/log_dir/verbose accepted for signature uniformity with
-    # solve_trade_model()'s other variants -- this path has never done LaTeX/PDF export or
-    # written a solver log file, so these are no-ops here (see the no_cet CES path for
-    # where they actually take effect).
-
-    df_alpha, df_theta_ces, df_theta_cet, df_beta_dom, df_beta_imp, base_levels = params
-    eps = 1e-8
-    Q_SCALE = ms.Q_SCALE  # see config/model_settings.py
-
-    m = Container()
-    r = Set(m, "r", records=regions)
-    i = Alias(m, "i", r)
-    j = Alias(m, "j", r)
-
-    sig_cet = Parameter(m, "sig_cet", records=elasticities.get("sigma_exp", 2.0))
-    sig_ces = Parameter(m, "sig_ces", records=elasticities["sigma_dom"])
-    sig_imp = Parameter(m, "sig_imp", records=elasticities["sigma_imp"])
-    eps_dem = Parameter(m, "eps_dem", records=elasticities["eps_d"])
-    eta_sup = Parameter(m, "eta_sup", records=elasticities["eta_s"])
-
-    alpha_imp = Parameter(m, "alpha_imp", domain=[i, j], records=df_alpha[["i", "j", "alpha"]])
-    theta_ces = Parameter(m, "theta_ces", domain=[j], records=df_theta_ces[["j", "delta_dom"]])
-    theta_cet = Parameter(m, "theta_cet", domain=[i], records=df_theta_cet[["i", "delta_exp"]])
-
-    tc = Parameter(m, "tc", domain=[i, j], records=[[k[0], k[1], v] for k, v in base_levels["tc0"].items()], description="Transport cost (ad-valorem rate)")
-    qsc0 = Parameter(m, "qsc0", domain=[i], records=[[k, v / Q_SCALE] for k, v in base_levels["QSC0"].items()])
-    qdc0 = Parameter(m, "qdc0", domain=[j], records=[[k, v / Q_SCALE] for k, v in base_levels["QDC0"].items()])
-    pdc0 = Parameter(m, "pdc0", domain=[j], records=[[k, v] for k, v in base_levels["PDC0"].items()])
-    psc0 = Parameter(m, "psc0", domain=[i], records=[[k, v] for k, v in base_levels["PSC0"].items()])
-    exp_supply_curves = drivers.get("exp_supply_curves", {}) or {}
-    exp_curve_regions = [reg for reg in regions if reg in exp_supply_curves]
-    power_supply_regions = [reg for reg in regions if reg not in exp_supply_curves]
-    r_exp_supply = Set(m, "r_exp_supply", domain=r, records=exp_curve_regions or None)
-    r_pow_supply = Set(m, "r_pow_supply", domain=r, records=power_supply_regions or None)
-    exp_scale = Parameter(
-        m,
-        "exp_scale",
-        domain=[r],
-        records=[[reg, float(exp_supply_curves[reg]["scale"])] for reg in exp_curve_regions] or None,
-    )
-    exp_rate = Parameter(
-        m,
-        "exp_rate",
-        domain=[r],
-        records=[[reg, float(exp_supply_curves[reg]["rate"])] for reg in exp_curve_regions] or None,
-    )
-
-    scenario = drivers.get("scenario", None)
-    carbon_price_dict, cbam_dict, export_subsidy_dict = _single_tech_carbon_policy(
-        drivers, regions, base_levels, year, scenario
-    )
-
-    cbam_param = Parameter(m, "cbam", domain=[i, j], records=[[k[0], k[1], v] for k, v in cbam_dict.items()])
-    scale_dem = Parameter(
-        m,
-        "scale_dem",
-        domain=[j],
-        records=[[k, v] for k, v in drivers.get("demand_scale", {reg: 1.0 for reg in regions}).items()],
-    )
-    # Additive carbon price parameter
-    carbon_price = Parameter(m, "carbon_price", domain=[i], records=[[k, v] for k, v in carbon_price_dict.items()])
-    
-    # Export subsidy parameter (bilateral -- gap-based rebate, see compute_carbon_policy())
-    export_subsidy = Parameter(m, "export_subsidy", domain=[i, j], records=[[k[0], k[1], v] for k, v in export_subsidy_dict.items()])
-
-    pd = Variable(m, "pd", domain=[i], type="positive")
-    pe = Variable(m, "pe", domain=[i], type="positive")
-    psc = Variable(m, "psc", domain=[i], type="positive")
-    pm = Variable(m, "pm", domain=[j], type="positive")
-    pdc = Variable(m, "pdc", domain=[j], type="positive")
-
-    qsc = Variable(m, "qsc", domain=[i], type="positive")
-    qd = Variable(m, "qd", domain=[j], type="positive")
-    qe = Variable(m, "qe", domain=[i], type="positive")
-    qm = Variable(m, "qm", domain=[j], type="positive")
-
-    exog_qdc_dict = drivers.get("exog_qdc", None)
-    if exog_qdc_dict is not None:
-        qdc = Parameter(
-            m,
-            "qdc",
-            domain=[j],
-            records=[[reg, float(exog_qdc_dict[reg])] for reg in regions if reg in exog_qdc_dict],
-        )
-        qdc_is_exog = True
-    else:
-        qdc = Variable(m, "qdc", domain=[j], type="positive")
-        qdc_is_exog = False
-
-    exog_psc_dict = drivers.get("exog_psc", None)
-    psc_is_exog = exog_psc_dict is not None
-    exog_qsc_dict = drivers.get("exog_qsc", None)
-    qsc_is_exog = exog_qsc_dict is not None
-
-    q_ij = Variable(m, "q_ij", domain=[i, j], type="positive")
-
-    price_vars = [pd, pe, psc, pm, pdc]
-    qty_vars = [qsc, qe, qd, qm]
-    if not qdc_is_exog:
-        qty_vars.append(qdc)
-    for v in price_vars:
-        v.lo[r] = 1e-4
-    for v in qty_vars:
-        v.lo[r] = 1e-4
-
-    for reg in regions:
-        psc_init = base_levels["PSC0"][reg]
-        pd_init = base_levels["PD0"][reg]
-        pe_init = base_levels["PE0"][reg]
-        if reg in exp_supply_curves:
-            q_prod_base_mt = base_levels["QSC0"][reg] / 1e6
-            psc_init = float(exp_supply_curves[reg]["scale"]) * float(effective_cost_scale.get(reg, 1.0)) * float(
-                math.exp(float(exp_supply_curves[reg]["rate"]) * q_prod_base_mt)
-            )
-            pd_init = psc_init
-            pe_init = psc_init
-        pm_init = base_levels["PM0"][reg]
-        pdc_init = base_levels["PDC0"][reg]
-        q_prod_base = base_levels["QSC0"][reg]
-        q_cons_base = base_levels["QDC0"][reg]
-
-        sh_ces_vals = df_theta_ces[df_theta_ces["j"] == reg]["delta_dom"].values
-        sh_dom_ces = sh_ces_vals[0] if len(sh_ces_vals) > 0 else 0.8
-        sh_cet_vals = df_theta_cet[df_theta_cet["i"] == reg]["delta_exp"].values
-        sh_dom_cet = sh_cet_vals[0] if len(sh_cet_vals) > 0 else 0.8
-
-        psc.l[reg] = psc_init
-        if psc_is_exog:
-            psc.fx[reg] = float(exog_psc_dict.get(reg, psc_init))
-        pd.l[reg] = pd_init
-        pe.l[reg] = pe_init
-        pdc.l[reg] = pdc_init
-        pm.l[reg] = pm_init
-        if qsc_is_exog:
-            qsc.fx[reg] = float(exog_qsc_dict.get(reg, q_prod_base))
-        else:
-            qsc.l[reg] = q_prod_base
-        if not qdc_is_exog:
-            qdc.l[reg] = q_cons_base
-        qd.l[reg] = q_cons_base * sh_dom_ces
-        qm.l[reg] = q_cons_base * (1 - sh_dom_ces)
-        qe.l[reg] = q_prod_base * (1 - sh_dom_cet)
-
-    qm_init = {}
-    for reg in regions:
-        q_cons_base = base_levels["QDC0"][reg]
-        sh_ces_vals = df_theta_ces[df_theta_ces["j"] == reg]["delta_dom"].values
-        sh_dom_ces = sh_ces_vals[0] if len(sh_ces_vals) > 0 else 0.8
-        qm_init[reg] = q_cons_base * (1 - sh_dom_ces)
-
-    for _, row in df_alpha.iterrows():
-        o, d, val = row["i"], row["j"], row["alpha"]
-        if o != d:
-            q_ij.l[o, d] = max(qm_init.get(d, 1.0) * val, 1e-4)
-
-    if not qsc_is_exog:
-        eq_qsc_sup_pow = Equation(m, "eq_qsc_sup_pow", domain=[r_pow_supply])
-        eq_qsc_sup_pow[r_pow_supply] = qsc[r_pow_supply] == qsc0[r_pow_supply] * (
-            (psc[r_pow_supply] / (psc0[r_pow_supply] + eps)) ** eta_sup
-        ) + carbon_price[r_pow_supply]
-        eq_qsc_sup_exp = Equation(m, "eq_qsc_sup_exp", domain=[r_exp_supply])
-        eq_qsc_sup_exp[r_exp_supply] = psc[r_exp_supply] == (
-            exp_scale[r_exp_supply]
-            * gexp(exp_rate[r_exp_supply] * (qsc[r_exp_supply] / 1e6))
-        ) + carbon_price[r_exp_supply]
-
-    eq_psc_def = Equation(m, "eq_psc_def", domain=[i])
-    eq_psc_def[i] = psc[i] == (
-        theta_cet[i] * pd[i] ** (1 + sig_cet) + (1 - theta_cet[i]) * pe[i] ** (1 + sig_cet)
-    ) ** (1 / (1 + sig_cet))
-
-    eq_cet_qe = Equation(m, "eq_cet_qe", domain=[i])
-    eq_cet_qe[i] = qe[i] == (1 - theta_cet[i]) * qsc[i] * ((pe[i] + eps) / (psc[i] + eps)) ** sig_cet
-
-    eq_cet_qd = Equation(m, "eq_cet_qd", domain=[i])
-    eq_cet_qd[i] = qd[i] == theta_cet[i] * qsc[i] * ((pd[i] + eps) / (psc[i] + eps)) ** sig_cet
-
-    eq_qe_sum = Equation(m, "eq_qe_sum", domain=[i])
-    eq_qe_sum[i] = qe[i] == Sum(j.where[j != i], q_ij[i, j])
-
-    eq_pdc_def = Equation(m, "eq_pdc_def", domain=[j])
-    eq_pdc_def[j] = pdc[j] == (
-        theta_ces[j] * pd[j] ** (1 - sig_ces) + (1 - theta_ces[j]) * pm[j] ** (1 - sig_ces)
-    ) ** (1 / (1 - sig_ces))
-
-    if not qdc_is_exog:
-        eq_qdc_dem = Equation(m, "eq_qdc_dem", domain=[j])
-        eq_qdc_dem[j] = qdc[j] == qdc0[j] * scale_dem[j] * ((pdc[j] / (pdc0[j] + eps)) ** (-eps_dem))
-
-    eq_ces_dom = Equation(m, "eq_ces_dom", domain=[j])
-    eq_ces_dom[j] = qd[j] == qdc[j] * theta_ces[j] * ((pdc[j] + eps) / (pd[j] + eps)) ** sig_ces
-
-    eq_ces_imp = Equation(m, "eq_ces_imp", domain=[j])
-    eq_ces_imp[j] = qm[j] == qdc[j] * (1 - theta_ces[j]) * ((pdc[j] + eps) / (pm[j] + eps)) ** sig_ces
-
-    eq_pm_def = Equation(m, "eq_pm_def", domain=[j])
-    eq_pm_def[j] = pm[j] == (
-        Sum(i.where[i != j], alpha_imp[i, j] * (pe[i] * (1 + tc[i, j]) + cbam_param[i, j] - export_subsidy[i, j] + eps) ** (1 - sig_imp))
-    ) ** (1 / (1 - sig_imp))
-
-    eq_qij_dem = Equation(m, "eq_qij_dem", domain=[i, j])
-    eq_qij_dem[i, j].where[i != j] = q_ij[i, j] == qm[j] * alpha_imp[i, j] * (
-        (pm[j] + eps) / (pe[i] * (1 + tc[i, j]) + cbam_param[i, j] - export_subsidy[i, j] + eps)
-    ) ** sig_imp
-
-    q_ij.fx[i, i] = 0.0
-
-    mcp_matches = {
-        eq_psc_def: psc,
-        eq_cet_qe: pe,
-        eq_cet_qd: pd,
-        eq_qe_sum: qe,
-        eq_pdc_def: pdc,
-        eq_ces_dom: qd,
-        eq_ces_imp: qm,
-        eq_pm_def: pm,
-        eq_qij_dem: q_ij,
-    }
-    if not qsc_is_exog and power_supply_regions:
-        mcp_matches[eq_qsc_sup_pow] = qsc
-    if not qsc_is_exog and exp_curve_regions:
-        mcp_matches[eq_qsc_sup_exp] = qsc
-    if not qdc_is_exog:
-        mcp_matches[eq_qdc_dem] = qdc
-
-    model = Model(m, "SteelTrade_CET", problem="MCP", matches=mcp_matches)
-    model.solve(solver="PATH")
-
-    return {
-        "status": model.status,
-        "q_ij": _unscale_quantity_records(q_ij.records, ["i", "j"], "quantity", Q_SCALE),
-        "qsc": _unscale_quantity_records(qsc.records, ["i"], "production", Q_SCALE),
-        "qe": _unscale_quantity_records(qe.records, ["i"], "export_vol", Q_SCALE),
-        "qd": _unscale_quantity_records(qd.records, ["j"], "q_dom", Q_SCALE).rename(columns={"j": "i"}),
-        "qm": _unscale_quantity_records(qm.records, ["j"], "q_imp", Q_SCALE).rename(columns={"j": "i"}),
-        "qdc": (
-            _unscale_quantity_records(qdc.records, ["j"], "q_tot", Q_SCALE).rename(columns={"j": "i"})
-            if qdc_is_exog
-            else _unscale_quantity_records(qdc.records, ["j"], "q_tot", Q_SCALE).rename(columns={"j": "i"})
-        ),
-        "pd": pd.records[["i", "level"]].rename(columns={"level": "price_dom"}),
-        "pe": pe.records[["i", "level"]].rename(columns={"level": "price_exp"}),
-        "psc": psc.records[["i", "level"]].rename(columns={"level": "price_agg"}),
-        "pm": pm.records[["j", "level"]].rename(columns={"j": "i", "level": "price_imp"}),
-        "pdc": pdc.records[["j", "level"]].rename(columns={"j": "i", "level": "price_comp"}),
-        "alpha_imp": _export_parameter_records(alpha_imp.records, ["i", "j"]),
-        "carbon_policy": {
-            "carbon_price": carbon_price_dict,
-            "cbam_matrix": cbam_dict,
-            "export_subsidy": export_subsidy_dict,
-        },
-    }

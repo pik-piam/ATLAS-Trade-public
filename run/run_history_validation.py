@@ -14,9 +14,8 @@ How to run:
   python run/run_history_validation.py
 
 Year range settings:  config/model_settings.py  (VALID_BASE_YEAR, VALID_YEAR_MIN, VALID_YEAR_MAX)
-Key output folder:    outputs/<variant>/validation/
-Calibration plots:    outputs/<variant>/calibration/
-Cache file:           outputs/<variant>/validation/full_results_cache.pkl
+Key output folder:    outputs/output_no_cet/validation[_<region set>][__<profile>][_<good>]/
+Cache file:           <output folder>/full_results_cache.pkl
 """
 
 # =============================================================
@@ -37,7 +36,8 @@ sys.path.insert(0, str(_root / "src"))
 
 from config import model_settings as ms
 from processing import load_and_process_data
-from variants import resolve_variant
+from core_equation import solve_trade_model
+from parameters import compute_yearly_params_and_avg, plot_regional_parameters_comparison
 
 # =============================================================
 # CLI
@@ -89,16 +89,6 @@ GOOD = args.good
 ms.GOOD = GOOD
 ms.check_region_set_for_good(REGION_SET, GOOD)
 ELASTICITY_PROFILE = args.elasticity_profile
-# Choose model variant:
-#   "cet"    — CET supply nest (producers can substitute between domestic
-#               and export markets); 4-element params tuple.
-#   "no_cet" — Single producer price; simpler 3-element params tuple.
-MODEL_VARIANT = ms.MODEL_VARIANT_DEFAULT
-variant = resolve_variant(MODEL_VARIANT)
-compute_yearly_params_and_avg = variant.compute_yearly_params_and_avg
-plot_regional_parameters_comparison = variant.plot_regional_parameters_comparison
-solve_trade_model = variant.solve_trade_model
-LEVELS_IDX = variant.levels_idx
 
 from viz_validation import save_validation_plots
 
@@ -168,7 +158,7 @@ def _compute_metrics_table(dfs: dict) -> pd.DataFrame:
 # --- Paths ---
 BASE_DIR = ms.BASE_DIR
 input_dir = ms.MODEL_INPUT_DIR
-_model_dir = ms.model_output_root(MODEL_VARIANT)
+_model_dir = ms.model_output_root()
 output_subdir = ms.validation_subdir(REGION_SET, ELASTICITY_PROFILE, good=GOOD)
 output_dir = _model_dir / output_subdir
 os.makedirs(output_dir, exist_ok=True)
@@ -217,10 +207,9 @@ data = load_and_process_data(
 # For each year, calibrate:
 #   • alpha       — how imports are shared across source countries (CES shares)
 #   • theta_ces   — domestic vs import share in consumption (Armington)
-#   • theta_cet   — domestic vs export share in production (CET, if applicable)
 #   • base_levels — calibrated price and quantity levels (QSC0, QDC0, tc0, ...)
 #
-print(f"Calibrating structural parameters (MODEL_VARIANT='{MODEL_VARIANT}')...")
+print("Calibrating structural parameters...")
 # Calibrate across BASE_YEAR..YEAR_MAX so later diagnostics and plots
 # can still inspect parameter evolution after the anchor year.
 calib_years = [y for y in data["years"] if BASE_YEAR <= y <= YEAR_MAX]
@@ -290,7 +279,7 @@ for yr in validation_years:
 
     # --- Fixed: BASE_YEAR parameters throughout ---
     # export_diagnostics on the first year only: the LaTeX/PDF equation export is
-    # structural (depends on the model variant/nest, not on the year's data), so
+    # structural (depends on the model nest, not on the year's data), so
     # refreshing it once per run is enough -- doing it on every year would just
     # rewrite the same file repeatedly.
     res_fixed = solve_trade_model(
@@ -301,8 +290,7 @@ for yr in validation_years:
     # Observed values for this year (used to assess model fit)
     obs_trade = (data["trade"][data["trade"]["t"] == yr][["i", "j", "weight"]]
                  .rename(columns={"weight": "obs_q"}))
-    # Fair price comparison across variants: compare domestic producer price (pd)
-    # against observed reference price for both CET and no-CET.
+    # Price comparison: domestic producer price (pd) against the observed reference price.
     obs_pe    = prod_yr.reset_index()[["i", "ref_price"]].rename(columns={"ref_price": "obs_pe"})
     obs_qsc   = prod_yr.reset_index()[["i", "prod"]].rename(columns={"prod": "obs_qsc"})
 
@@ -346,7 +334,7 @@ print(f"Year-by-year metrics saved to {METRICS_FILE}")
 # =============================================================
 # STEP 6 — SAVE VALIDATION PLOTS
 # =============================================================
-save_validation_plots(dfs, output_dir, variant_label=MODEL_VARIANT, base_year=BASE_YEAR)
+save_validation_plots(dfs, output_dir, base_year=BASE_YEAR)
 
 # =============================================================
 # STEP 7 — SAVE CALIBRATION CACHE

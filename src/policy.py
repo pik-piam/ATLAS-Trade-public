@@ -29,8 +29,7 @@ def load_carbon_price_series(regions, year, bound=None):
     Load carbon prices (EUR/tCO2) for the given regions/year/bound from the EU ETS
     price-trajectory parquet file.
 
-    Factored out of compute_carbon_policy() so other callers (e.g. the climate-club
-    ABM, which needs EUR's own price series independently of a full policy compute)
+    Factored out of compute_carbon_policy() so other callers (e.g. the plotting scripts)
     can reuse the exact same lookup instead of duplicating it.
 
     Parameters
@@ -103,62 +102,10 @@ def cbam_basis_from_drivers(drivers):
     return basis
 
 
-def cbam_import_weight_from_drivers(drivers):
-    """drivers["cbam_import_weight"] w in [0, 1] (default 0): share of the import-average
-    CBAM in a blend with the per-tech one, for the "tech" basis only. Every tonne of tech e
-    shipped i -> j then pays gap * [(1 - w) * ef_e,i + w * ef_imp,ij] (the export rebate is
-    blended the same way): w = 0 is the plain "tech" basis, w = 1 equals "import_mix"."""
-    w = float(drivers.get("cbam_import_weight") or 0.0)
-    if not 0.0 <= w <= 1.0:
-        raise ValueError(f"drivers['cbam_import_weight'] must be in [0, 1], got {w}.")
-    if w > 0.0 and cbam_basis_from_drivers(drivers) != "tech":
-        raise ValueError(
-            "drivers['cbam_import_weight'] blends the per-tech and the import-average CBAM, so it "
-            "needs cbam_basis 'tech' (cbam_basis 'import_mix' is the weight-1 case)."
-        )
-    return w
-
-
-CBAM_BLEND_BASES = ("import_mix", "production_mix")
-
-
-def cbam_blend_basis_from_drivers(drivers):
-    """drivers["cbam_blend_basis"]: which average the "tech"-basis weights blend with --
-    "import_mix" (default; the mix of i's shipments to j, per exporter) or "production_mix"
-    (the mix of i's production): charge = gap * [(1 - w) * ef_e,i + w * ef_avg]."""
-    basis = str(drivers.get("cbam_blend_basis") or "import_mix").strip().lower()
-    if basis not in CBAM_BLEND_BASES:
-        raise ValueError(f"Unknown drivers['cbam_blend_basis'] {basis!r}. Use one of {CBAM_BLEND_BASES}.")
-    return basis
-
-
-def cbam_rebate_import_weight_from_drivers(drivers):
-    """drivers["cbam_rebate_import_weight"] w_r in [0, 1]: the export rebate's own
-    import-average weight, rebate = rgap * [(1 - w_r) * ef_e,i + w_r * ef_imp,ij]. None or
-    absent (default) = the same weight as the CBAM (cbam_import_weight_from_drivers)."""
-    value = drivers.get("cbam_rebate_import_weight")
-    if value is None:
-        return cbam_import_weight_from_drivers(drivers)
-    w = float(value)
-    if not 0.0 <= w <= 1.0:
-        raise ValueError(f"drivers['cbam_rebate_import_weight'] must be in [0, 1], got {w}.")
-    if w > 0.0 and cbam_basis_from_drivers(drivers) != "tech":
-        raise ValueError("drivers['cbam_rebate_import_weight'] needs cbam_basis 'tech'.")
-    return w
-
-
 def _resolve_carbon_prices(drivers, regions, year):
     """Per-CO2 carbon price {region: EUR/tCO2}: the EU ETS parquet series for `year`
     (unless drivers["carbon_price_override"]), else drivers["carbon_price"], else 0.
-
-    drivers["coalition"] (list of region codes, --coalition) then sets every member's price
-    to the anchor's (config.model_settings.COALITION_ANCHOR, "EUR"). Every instrument below
-    is built from these prices, so a member gets the anchor's full regime: domestic carbon
-    cost, CBAM on imports from less-priced regions, export rebate on exports to them, and no
-    CBAM/rebate on flows with the anchor or other members (zero price gap).
     """
-    from config import model_settings as ms
-
     carbon_price_input = {}
     if not drivers.get("carbon_price_override", False) and year is not None:
         carbon_price_input = load_carbon_price_series(regions, year, drivers.get("carbon_price_bound"))
@@ -167,16 +114,11 @@ def _resolve_carbon_prices(drivers, regions, year):
     if not carbon_price_input:
         carbon_price_input = drivers.get("carbon_price", {reg: 0.0 for reg in regions})
     prices = dict(carbon_price_input) if carbon_price_input else {reg: 0.0 for reg in regions}
-
-    coalition = drivers.get("coalition") or ()
-    if coalition:
-        anchor_price = prices.get(ms.COALITION_ANCHOR, 0.0)
-        prices.update({reg: anchor_price for reg in coalition if reg in regions})
     return prices
 
 
 def _lever_scope(drivers):
-    """Per-region lever sets (climate-club price/lever games): (cbam_regions, rebate_regions).
+    """Per-region lever sets: (cbam_regions, rebate_regions).
 
     drivers["cbam_regions"]: importers j that charge a CBAM; drivers["rebate_regions"]:
     exporters i that pay an export rebate. Each is None (absent) = every region, i.e. the
@@ -256,12 +198,9 @@ def compute_carbon_policy(drivers, regions, base_levels, year=None, scenario=Non
                                   drivers["carbon_price"] as-is. Default False preserves the
                                   original "parquet first, drivers as fallback" behavior; set
                                   True when the caller needs to control carbon_price per region
-                                  for a year that also has real parquet data (e.g. a climate-club
-                                  scenario where membership determines who gets a nonzero price).
+                                  for a year that also has real parquet data.
         - "carbon_price_bound" : str  Which EU ETS price trajectory to load: "LOW"/"MID"/"HIGH"/"MAX"
                                   (default: config.model_settings.CARBON_PRICE_BOUND, i.e. "MID")
-        - "coalition"          : list[str]  Regions that adopt EUR's CO2 price (--coalition) and
-                                  so its full policy regime; see _resolve_carbon_prices().
         - "emission_factor"    : {region: tCO2/t}  fossil. Takes precedence over A_7; future
                                   runs pass the Steel-IQ intensity of the fossil curve's route
                                   group here (--co2-int-src steel-iq). Default: A_7
@@ -271,8 +210,8 @@ def compute_carbon_policy(drivers, regions, base_levels, year=None, scenario=Non
                                   A_7 SCRAP-EAF column, else {} (carbon-exempt).
         - "cbam_enabled"       : bool                  (default True)
         - "cbam_regions" / "rebate_regions" : iterable of regions, optional. Importers that
-                                  charge a CBAM / exporters that pay an export rebate (climate-club
-                                  price and lever games). Absent = every region (the global
+                                  charge a CBAM / exporters that pay an export rebate. Absent
+                                  = every region (the global
                                   switches alone decide); see _lever_scope().
         - "cbam_basis"         : str  "tech" (default) / "import_mix" / "production_mix".
                                   Not used here -- the returned dicts are always the per-tech

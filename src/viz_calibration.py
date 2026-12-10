@@ -22,13 +22,12 @@ def save_summary_plots(
     regions_ordered,
     colors,
     output_dir,
-    label,
     trade_category,
     prod_category,
     year_min,
     data_dict,
 ):
-    """Save shared calibration summary plots for one model variant."""
+    """Save the calibration summary plots (trade costs, mean theta_CES)."""
     output_dir = Path(output_dir)
     cost_label = data_dict.get("transport_cost_label", "freight only (ad-valorem)")
 
@@ -41,7 +40,7 @@ def save_summary_plots(
             vals.append(subset["cost"].mean() if not subset.empty else np.nan)
         ax.plot(years, vals, "-o", color=colors[idx], linewidth=1.5, markersize=4, label=r)
     ax.set_title(
-        f"[{label}] Bilateral trade cost ({cost_label}): ad-valorem transport wedge as fraction of FOB export price — {trade_category}",
+        f"Bilateral trade cost ({cost_label}): ad-valorem transport wedge as fraction of FOB export price — {trade_category}",
         fontweight="bold",
     )
     ax.set_ylabel("Fraction of FOB price")
@@ -67,7 +66,7 @@ def save_summary_plots(
         label="mean θ_CES (3-yr smoothed)",
     )
     ax.set_title(
-        f"[{label}] CES demand share parameter (regional mean): domestic share within total "
+        f"CES demand share parameter (regional mean): domestic share within total "
         f"{ms.good_label()} use (domestic + imports) — {trade_category} / {prod_category}",
         fontweight="bold",
     )
@@ -82,46 +81,11 @@ def save_summary_plots(
     plt.close(fig)
 
 
-def save_cet_theta_plot(
-    yearly_params,
-    averaged_params,
-    years,
-    regions_ordered,
-    colors,
-    output_dir,
-    trade_category,
-    prod_category,
-    year_min,
-):
-    """Save θ_CET trend plot (CET variant only)."""
-    output_dir = Path(output_dir)
-    fig, ax = plt.subplots(figsize=(13, 5))
-    for idx, r in enumerate(regions_ordered):
-        raw_vals = [yearly_params[y][2].set_index("i")["delta_exp"].get(r, np.nan) for y in years]
-        smth_vals = [averaged_params[y][2].set_index("i")["delta_exp"].get(r, np.nan) for y in years]
-        ax.plot(years, raw_vals, "--", color=colors[idx], alpha=0.6, linewidth=1)
-        ax.plot(years, smth_vals, "-", color=colors[idx], alpha=0.9, linewidth=2, marker="o", markersize=4, label=r)
-    ax.set_title(
-        f"[cet] CET supply allocation parameter: domestic market share within total supply (domestic + exports) — {trade_category} / {prod_category}",
-        fontweight="bold",
-    )
-    ax.set_ylabel("Share parameter delta_exp (0-1)")
-    ax.set_ylim(0, 1.05)
-    ax.set_xlabel("Year")
-    ax.xaxis.set_major_locator(MaxNLocator(integer=True))
-    ax.grid(True, linestyle=":", alpha=0.5)
-    ax.legend(loc="upper right", ncol=4, fontsize=8)
-    plt.tight_layout()
-    fig.savefig(output_dir / f"Calibration_ThetaCET_{year_min}.png", dpi=150, bbox_inches="tight")
-    plt.close(fig)
-
-
 def save_production_change_plot(
     years,
     regions_ordered,
     colors,
     output_dir,
-    label,
     prod_category,
     year_min,
     data_dict,
@@ -147,7 +111,7 @@ def save_production_change_plot(
 
     ax.axhline(0.0, color="gray", linewidth=1, linestyle="--", alpha=0.7)
     ax.set_title(
-        f"[{label}] Production change vs {year_min} (%) — {prod_category}",
+        f"Production change vs {year_min} (%) — {prod_category}",
         fontweight="bold",
     )
     ax.set_ylabel("Change vs base year (%)")
@@ -159,40 +123,3 @@ def save_production_change_plot(
     fig.savefig(output_dir / f"Calibration_ProductionChange_{year_min}.png", dpi=150, bbox_inches="tight")
     plt.close(fig)
 
-
-def save_comparison_plot(
-    yp_nc,
-    ap_nc,
-    yp_ct,
-    ap_ct,
-    years,
-    trade_category,
-    prod_category,
-    year_min,
-    output_root,
-):
-    """Save no_cet vs cet CES-only comparison plot and return output path."""
-    output_root = Path(output_root)
-    fig, ax = plt.subplots(figsize=(12, 5))
-
-    nc_raw = [yp_nc[y][1]["delta_dom"].mean() for y in years]
-    ct_raw = [yp_ct[y][1]["delta_dom"].mean() for y in years]
-    ax.plot(years, nc_raw, "-o", color="steelblue", linewidth=2, markersize=5, label="no_cet")
-    ax.plot(years, ct_raw, "-s", color="darkorange", linewidth=2, markersize=5, label="cet")
-    ax.set_title(
-        f"CES demand share comparison (no_cet vs cet): domestic share within total "
-        f"{ms.good_label()} use (domestic + imports) — {trade_category} / {prod_category}",
-        fontweight="bold",
-    )
-    ax.set_ylabel("Share parameter delta_dom (0-1)")
-    ax.set_ylim(0, 1)
-    ax.set_xlabel("Year")
-    ax.xaxis.set_major_locator(MaxNLocator(integer=True))
-    ax.grid(True, linestyle=":", alpha=0.5)
-    ax.legend(fontsize=10)
-
-    plt.tight_layout()
-    comp_path = output_root / "ThetaCES_Comparison.png"
-    fig.savefig(comp_path, dpi=150, bbox_inches="tight")
-    plt.close(fig)
-    return comp_path

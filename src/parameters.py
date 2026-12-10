@@ -1,19 +1,15 @@
-"""Unified calibration and plotting for CET and no-CET variants."""
+"""Calibration of the Armington-CES share parameters, and plots of their trends."""
 
 from __future__ import annotations
 
 import os
-from typing import Literal
 
 import numpy as np
 import pandas as pd
 
 from config import model_settings as ms
 
-Variant = Literal["cet", "no_cet"]
-
-
-def calibrate_model_params(year, data_dict, elasticities, variant: Variant = "cet",
+def calibrate_model_params(year, data_dict, elasticities,
                            ref_price_override=None, trade_cost_ref_price=None):
     """Calibrate alpha/theta/base levels for `year` from base-year data.
 
@@ -26,7 +22,6 @@ def calibrate_model_params(year, data_dict, elasticities, variant: Variant = "ce
     """
     sigma_imp = elasticities.get("sigma_imp")
     sigma_ces = elasticities.get("sigma_dom")
-    sigma_cet = elasticities.get("sigma_exp")
 
     trade_y_raw = data_dict["trade"][data_dict["trade"]["t"] == year].copy()
     trade_y = (
@@ -141,20 +136,15 @@ def calibrate_model_params(year, data_dict, elasticities, variant: Variant = "ce
                 alpha_list.append([i, j, 1.0 / (len(regions) - 1)])
 
 
-    # Compute CES and CET share parameters based on observed domestic vs import and export shares in total use/supply, respectively.
+    # CES share parameters from the observed domestic vs import shares in total use.
     theta_ces = {}
-    theta_cet = {}
     PDC0 = {}
-    PSC0 = {}
     PD0 = {}
-    PE0 = {}
 
     for r in regions:
-        pe_0 = P0_ref[r]
-        pd_0 = pe_0
+        pd_0 = P0_ref[r]
         pm_0 = PM0.get(r, pd_0)
         PD0[r] = pd_0
-        PE0[r] = pe_0
 
         q_dom = prod_y.loc[r, "domestic_qty"]
         q_imp = prod_y.loc[r, "total_import_qty"]
@@ -173,22 +163,6 @@ def calibrate_model_params(year, data_dict, elasticities, variant: Variant = "ce
             1 / (1 - sigma_ces)
         )
 
-        if variant == "cet":
-            q_exp = prod_y.loc[r, "total_export_qty"]
-            if q_dom + q_exp < 1e-6:
-                theta_t = 0.95
-            elif q_exp < 1e-6:
-                theta_t = 0.9999
-            else:
-                ratio_qty_exp = q_exp / q_dom
-                ratio_price_exp = (pd_0 / pe_0) ** sigma_cet
-                Y = ratio_qty_exp * ratio_price_exp
-                theta_t = np.clip(1.0 / (1.0 + Y), 0.0001, 0.9999)
-            theta_cet[r] = theta_t
-            PSC0[r] = (
-                theta_t * pd_0 ** (1 + sigma_cet) + (1 - theta_t) * pe_0 ** (1 + sigma_cet)
-            ) ** (1 / (1 + sigma_cet))
-
     for r in regions:
         q_dom = prod_y.loc[r, "domestic_qty"]
         pd_0 = PD0[r]
@@ -201,28 +175,14 @@ def calibrate_model_params(year, data_dict, elasticities, variant: Variant = "ce
     df_alpha = pd.DataFrame(alpha_list, columns=["i", "j", "alpha"])
     df_theta_ces = pd.DataFrame(list(theta_ces.items()), columns=["j", "delta_dom"])
 
-    if variant == "cet":
-        df_theta_cet = pd.DataFrame(list(theta_cet.items()), columns=["i", "delta_exp"])
-        base_levels = {
-            "QSC0": QSC0,
-            "QDC0": QDC0,
-            "PSC0": PSC0,
-            "PD0": PD0,
-            "PE0": PE0,
-            "PDC0": PDC0,
-            "PM0": PM0,
-            "tc0": tc0,
-        }
-        return df_alpha, df_theta_ces, df_theta_cet, base_levels
-
     base_levels = {"QSC0": QSC0, "QDC0": QDC0, "PD0": PD0, "PDC0": PDC0, "PM0": PM0, "tc0": tc0}
     return df_alpha, df_theta_ces, base_levels
 
 
-def compute_yearly_params_and_avg(data_dict, years, elasticities, avg_window=3, variant: Variant = "cet"):
+def compute_yearly_params_and_avg(data_dict, years, elasticities, avg_window=3):
     yearly_params = {}
     for yr in years:
-        yearly_params[yr] = calibrate_model_params(yr, data_dict, elasticities, variant=variant)
+        yearly_params[yr] = calibrate_model_params(yr, data_dict, elasticities)
 
     averaged_params = {}
     df_trade_all = data_dict["trade"]
@@ -240,7 +200,7 @@ def compute_yearly_params_and_avg(data_dict, years, elasticities, avg_window=3, 
             df_name["j"] = df_name["j"].astype(str).str.strip()
     half_win = avg_window // 2
 
-    levels_idx = 3 if variant == "cet" else 2
+    levels_idx = 2
     for i, yr in enumerate(years):
         start_idx = max(0, i - half_win)
         end_idx = min(len(years), i + half_win + 1)
@@ -287,55 +247,31 @@ def compute_yearly_params_and_avg(data_dict, years, elasticities, avg_window=3, 
         if avg_tariff is not None:
             tmp_dict["tariff"] = avg_tariff
 
-        smooth_params = calibrate_model_params(yr, tmp_dict, elasticities, variant=variant)
+        smooth_params = calibrate_model_params(yr, tmp_dict, elasticities)
         actual_base = yearly_params[yr][levels_idx]
 
-        if variant == "cet":
-            _, df_t_ces_avg, df_t_cet_avg, smoothed_levels = smooth_params
-            base_levels_mixed = {
-                "QSC0": actual_base["QSC0"],
-                "QDC0": actual_base["QDC0"],
-                "PSC0": actual_base["PSC0"],
-                "PD0": actual_base["PD0"],
-                "PE0": actual_base["PE0"],
-                "PDC0": actual_base["PDC0"],
-                "PM0": actual_base["PM0"],
-                "tc0": smoothed_levels["tc0"],
-            }
-            averaged_params[yr] = (smooth_params[0], df_t_ces_avg, df_t_cet_avg, base_levels_mixed)
-        else:
-            _, df_t_ces_avg, smoothed_levels = smooth_params
-            base_levels_mixed = {
-                "QSC0": actual_base["QSC0"],
-                "QDC0": actual_base["QDC0"],
-                "PD0": actual_base["PD0"],
-                "PDC0": actual_base["PDC0"],
-                "PM0": actual_base["PM0"],
-                "tc0": smoothed_levels["tc0"],
-            }
-            averaged_params[yr] = (smooth_params[0], df_t_ces_avg, base_levels_mixed)
+        # Smoothed shares and trade costs, but the actual year's levels.
+        _, df_t_ces_avg, smoothed_levels = smooth_params
+        base_levels_mixed = {
+            "QSC0": actual_base["QSC0"],
+            "QDC0": actual_base["QDC0"],
+            "PD0": actual_base["PD0"],
+            "PDC0": actual_base["PDC0"],
+            "PM0": actual_base["PM0"],
+            "tc0": smoothed_levels["tc0"],
+        }
+        averaged_params[yr] = (smooth_params[0], df_t_ces_avg, base_levels_mixed)
 
     summary_data = []
-    if variant == "cet":
-        for yr, (df_a, df_t_ces, df_t_cet, _) in yearly_params.items():
-            summary_data.append(
-                {
-                    "year": yr,
-                    "alpha_mean": df_a["alpha"].mean(),
-                    "theta_ces_mean": df_t_ces["delta_dom"].mean(),
-                    "theta_cet_mean": df_t_cet["delta_exp"].mean(),
-                }
-            )
-    else:
-        for yr, (df_a, df_t_ces, _) in yearly_params.items():
-            summary_data.append(
-                {"year": yr, "alpha_mean": df_a["alpha"].mean(), "theta_ces_mean": df_t_ces["delta_dom"].mean()}
-            )
+    for yr, (df_a, df_t_ces, _) in yearly_params.items():
+        summary_data.append(
+            {"year": yr, "alpha_mean": df_a["alpha"].mean(), "theta_ces_mean": df_t_ces["delta_dom"].mean()}
+        )
 
     return yearly_params, averaged_params, pd.DataFrame(summary_data)
 
 
-def plot_regional_parameters_comparison(yearly_params, averaged_params, years, data_dict, output_dir, variant: Variant = "cet"):
+def plot_regional_parameters_comparison(yearly_params, averaged_params, years, data_dict, output_dir):
     import matplotlib.pyplot as plt
     from matplotlib.lines import Line2D
     from matplotlib.ticker import MaxNLocator
@@ -345,7 +281,7 @@ def plot_regional_parameters_comparison(yearly_params, averaged_params, years, d
 
     def get_data_series(param_dict, param_type):
         data_out = {r: [] for r in regions}
-        levels_idx = 3 if variant == "cet" else 2
+        levels_idx = 2
 
         for yr in years:
             params = param_dict[yr]
@@ -354,11 +290,6 @@ def plot_regional_parameters_comparison(yearly_params, averaged_params, years, d
 
             if param_type == "theta_ces":
                 mapping = df_t_ces.set_index("j")["delta_dom"].to_dict()
-                for r in regions:
-                    data_out[r].append(mapping.get(r, 0.0))
-            elif param_type == "theta_cet" and variant == "cet":
-                df_t_cet = params[2]
-                mapping = df_t_cet.set_index("i")["delta_exp"].to_dict()
                 for r in regions:
                     data_out[r].append(mapping.get(r, 0.0))
             elif param_type == "alpha":
@@ -384,8 +315,6 @@ def plot_regional_parameters_comparison(yearly_params, averaged_params, years, d
     avg_ces = get_data_series(averaged_params, "theta_ces")
     raw_alpha = get_data_series(yearly_params, "alpha")
     avg_alpha = get_data_series(averaged_params, "alpha")
-    raw_cet = get_data_series(yearly_params, "theta_cet") if variant == "cet" else None
-    avg_cet = get_data_series(averaged_params, "theta_cet") if variant == "cet" else None
 
     os.makedirs(output_dir, exist_ok=True)
     plot_configs = [
@@ -407,18 +336,6 @@ def plot_regional_parameters_comparison(yearly_params, averaged_params, years, d
             "Param_Alpha.png",
         ),
     ]
-    if variant == "cet":
-        plot_configs.insert(
-            1,
-            (
-                "CET supply allocation parameter (delta_exp): domestic market share within total supply (domestic + exports)",
-                "Share parameter delta_exp (0-1)",
-                raw_cet,
-                avg_cet,
-                (0, 1.05),
-                "Param_CET.png",
-            ),
-        )
 
     style_handles = [
         Line2D([0], [0], linestyle="-", color="gray", linewidth=1.25, marker="o", markersize=4, label="3-yr Smoothed"),

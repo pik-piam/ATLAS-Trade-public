@@ -36,7 +36,7 @@ class FutureRawInputs:
     # Populated only when load_raw_future_inputs(include_scrap=True) is used: the
     # fossil-only ("fossil_unabated") route-group curve fits for the 3-tech model
     # (distinct from grey_exp_curve_fits above, which stays on the "combined" route
-    # group -- BF-BOF + scrap-EAF blended -- for 2-tech/legacy single-tech callers),
+    # group -- BF-BOF + scrap-EAF blended -- for the 2-tech model),
     # and scrap-EAF's own curve fits. None when scrap isn't being modeled.
     grey_exp_curve_fits_3tech: pd.DataFrame | None = None
     scrap_exp_curve_fits: pd.DataFrame | None = None
@@ -179,171 +179,6 @@ def build_future_demand_drivers(raw_inputs: FutureRawInputs, regions: list[str],
         projection_years=_resolve_projection_years(raw_inputs.fab_demand_df, scenario_driver_map),
     )
 
-def _build_single_tech_demand_driver(
-    fab_demand_df: pd.DataFrame | None,
-    remind_df: pd.DataFrame,
-    share_col: str,
-    scenario_name: str,
-    regions: list[str],
-    full_demand: bool = False,
-) -> pd.DataFrame | None:
-    """Build demand driver for a single-technology projection (e.g. RES or fossil).
-
-    This multiplies fabrication demand by the requested REMIND share column
-    (e.g. DRI_Share for HBI/RES or BF_BOF_Share for BF/grey) to create a
-    per-region, per-year demand driver for the selected scenario.
-
-    full_demand: when True, bypass the share_col lookup/multiplication entirely
-    and return the full (unscaled) fabrication demand -- equivalent to treating
-    this technology's share as 1.0 for every region/year/scenario, regardless of
-    what A_5b's data says. Unrelated to config.model_settings.GREEN_GREY_SHARE_MODE
-    / --green-grey-share-mode, which only affects the separate CES-nest model in
-    core_equation.py.
-    """
-    target_years = sorted(int(y) for y in (fab_demand_df.columns if fab_demand_df is not None else []))
-
-    if fab_demand_df is None:
-        # no fabrication driver available — return None to indicate missing demand
-        return None
-
-    if full_demand:
-        demand_df = fab_demand_df.reindex(index=regions, columns=target_years).astype(float)
-    else:
-        if share_col not in remind_df.columns:
-            raise ValueError(f"Share column '{share_col}' not present in REMIND driver")
-        sub = remind_df[remind_df["scenario"] == scenario_name].copy()
-        pivot_share = sub.pivot(index="region", columns="year", values=share_col).sort_index(axis=1)
-        pivot_share = pivot_share.reindex(index=regions, columns=target_years)
-        pivot_share = pivot_share.interpolate(axis=1, limit_direction="both")
-        fab_aligned = fab_demand_df.reindex(index=regions, columns=target_years).astype(float)
-        demand_df = fab_aligned.mul(pivot_share)
-
-    valid_cols = [c for c in demand_df.columns if demand_df[c].notna().any()]
-    if not valid_cols:
-        raise ValueError(f"Single-tech demand driver for {scenario_name} has no valid years")
-    return demand_df[valid_cols]
-
-
-def build_single_tech_future_drivers(
-    raw_inputs: FutureRawInputs,
-    regions: list[str],
-    tech: str = "RES",
-    share_col: str | None = None,
-    scenarios: list[str] | None = None,
-    full_demand: bool = False,
-) -> FutureScenarioDrivers:
-    """Build demand drivers for a single-technology (legacy) projection.
-
-    This function constructs scenario-specific demand drivers for a single technology,
-    applying a technology-specific REMIND share to the base fabrication demand.
-
-    Used by _run_single_tech_bundle() to generate independent RES-only or fossil-only
-    scenarios without cross-technology substitution.
-
-    Parameters
-        raw_inputs (FutureRawInputs): Loaded fabrication demand and REMIND HBI share data.
-        regions (list[str]): Region codes.
-        tech (str, optional): Technology code: "RES" or "hbi" for green, "fossil" or "grey"
-            for grey, "scrap" or "eaf" for scrap-EAF. Default: "RES".
-        share_col (str, optional): REMIND share column name. If None, auto-selects:
-            - "DRI_Share" for RES/HBI (direct reduction iron)
-            - "SCRAP_Share" for scrap/EAF
-            - "BF_BOF_Share" for fossil/grey (blast furnace - basic oxygen furnace)
-        full_demand (bool, optional): When True, bypass share_col entirely and use the
-            full (unscaled) fabrication demand as this technology's demand driver --
-            i.e. treat its share as 1.0 everywhere, regardless of A_5b's data. Default:
-            False (unchanged share-scaled behavior). Unrelated to --green-grey-share-mode
-            (which only affects the separate CES-nest model in core_equation.py).
-
-    Returns
-        FutureScenarioDrivers: Object with:
-            - demand_by_scenario: Dict mapping scenario name → demand driver DataFrame
-            - scenario_run_order: List of scenario names in preferred order
-            - projection_years: List of available projection years
-
-    Example
-        drivers = build_single_tech_future_drivers(raw_inputs, regions, tech="RES")
-        for scen in drivers.scenario_run_order:
-            demand_df = drivers.demand_by_scenario[scen]
-            # Use demand_df as exogenous QDC in model solver
-    """
-    tech_key = tech.lower()
-    if share_col is None:
-        if tech_key in ("res", "hbi"):
-            share_col = "DRI_Share"
-        elif tech_key in ("scrap", "eaf", "scrap_eaf"):
-            share_col = "SCRAP_Share"
-        else:
-            share_col = "BF_BOF_Share"
-
-    target_scenarios = scenarios or FUTURE_HBI_SCENARIOS
-    scenario_driver_map = {
-        scen: _build_single_tech_demand_driver(
-            raw_inputs.fab_demand_df,
-            raw_inputs.remind_hbi_share_df,
-            share_col,
-            scen,
-            regions,
-            full_demand=full_demand,
-        )
-        for scen in target_scenarios
-    }
-    scenario_run_order = [scen for scen in target_scenarios if scen in scenario_driver_map] or list(scenario_driver_map.keys())
-    return FutureScenarioDrivers(
-        demand_by_scenario=scenario_driver_map,
-        scenario_run_order=scenario_run_order,
-        projection_years=_resolve_projection_years(raw_inputs.fab_demand_df, scenario_driver_map),
-    )
-
-
-def build_single_tech_supply_driver(
-    raw_inputs: FutureRawInputs, regions: list[str], tech: str = "RES", year: int | None = None
-) -> dict:
-    """Return a supply-curve driver dict for a single-technology projection.
-
-    Selects technology-specific exponential supply curve fits and formats them
-    as a standard supply driver dict for use in the model solver.
-
-    Used alongside build_single_tech_future_drivers() to run single-tech scenarios
-    (RES-only or fossil-only) without cross-technology competition.
-
-    Parameters
-        raw_inputs (FutureRawInputs): Contains HBI and grey supply curve fits (pre-fitted,
-            multiple functional forms -- see src/supply_curves.py).
-        regions (list[str]): Region codes.
-        tech (str, optional): Technology: "RES", "hbi" for green; "fossil", "grey", "bf_bof" for
-            grey; "scrap", "eaf", "scrap_eaf" for scrap-EAF. Default: "RES".
-        year (int, optional): Projection year to select curve fits for (nearest available
-            fit year is used, for both HBI and grey/fossil sources that carry multiple
-            fit years; a no-op for single-fit-year sources).
-
-    Returns
-        dict: Formatted supply driver {region: {"type": str, "params": dict}, ...} -- a plain
-            tagged dict per region, dispatched via the SupplyCurve registry.
-
-    Raises
-        ValueError: If tech not recognized.
-
-    Example
-        supply_driver = build_single_tech_supply_driver(raw_inputs, regions, tech="fossil")
-        # Use in solver: solve_trade_model(..., drivers={"supply_curves_by_tech": {"fossil": supply_driver}})
-    """
-    t = tech.lower()
-    if t in ("res", "hbi"):
-        return build_hbi_exp_supply_curve_driver(raw_inputs.hbi_exp_curve_fits, regions, year=year)
-    if t in ("scrap", "eaf", "scrap_eaf"):
-        if raw_inputs.scrap_exp_curve_fits is None:
-            raise ValueError(
-                "raw_inputs.scrap_exp_curve_fits is None -- call load_raw_future_inputs("
-                "include_scrap=True) to load scrap-EAF supply curve fits before requesting "
-                "a single-scrap supply driver."
-            )
-        return build_grey_exp_supply_curve_driver(raw_inputs.scrap_exp_curve_fits, regions, year=year)
-    if t in ("fossil", "grey", "bf_bof"):
-        return build_grey_exp_supply_curve_driver(raw_inputs.grey_exp_curve_fits, regions, year=year)
-    raise ValueError(f"Unknown tech '{tech}' for single-tech supply driver")
-
-
 def resolve_exogenous_qdc(driver_qdc: pd.DataFrame | None, year: int, regions: list[str]) -> dict[str, float]:
     # The solver expects one exogenous demand value per region for the current year.
     return {reg: float(driver_qdc.loc[reg, year]) for reg in regions}
@@ -422,8 +257,8 @@ def _load_hbi_exp_supply_fits(
     exclude: set[tuple[str, int]] | None = None,
     product: str = "combined",
 ) -> pd.DataFrame:
-    """Load the A_10a TRACE fits of one product: "combined" (integrated green steel, the RES
-    curve) or "hbi" (the HBI stage alone, for the HBI market -- see src/hbi_market.py)."""
+    """Load the A_10a TRACE fits of one product (default "combined": integrated green steel,
+    the RES curve)."""
     raw = pd.read_parquet(fpath)
     df = raw.loc[raw["product"] == product].copy()
     if "selected_fit_model" in df.columns and "fit_model" not in df.columns:
@@ -445,7 +280,7 @@ def _load_hbi_exp_supply_fits(
     df["region"] = df[region_col].replace(HBI_CURVE_REGION_MAP)
     df = df.dropna(subset=["region"]).copy()
     if exclude and "year" in df.columns:
-        # Known-bad sparse-data extrapolations (see docs/atlas_region_expansion_plan.md),
+        # Known-bad sparse-data extrapolations (config.model_settings.ATLAS_HBI_EXCLUDE),
         # e.g. ATLAS's RUS/2050 and CAM/2050 fits -- drop before they reach the solver.
         df = df[~df.apply(lambda r: (r["region"], int(r["year"])) in exclude, axis=1)].copy()
     return df
@@ -819,8 +654,7 @@ def load_raw_future_inputs(
     "steel_iq") exactly as today, and the two new FutureRawInputs fields stay None.
     When True, also loads the "fossil_unabated" route-group grey curves (into
     `grey_exp_curve_fits_3tech`) and scrap-EAF's own curves (into
-    `scrap_exp_curve_fits`) -- required for a 3-tech (green-grey-scrap) or
-    single-scrap run. Raises whatever config.model_settings.resolve_scrap_supply_file
+    `scrap_exp_curve_fits`) -- required for a 3-tech (green-grey-scrap) run. Raises whatever config.model_settings.resolve_scrap_supply_file
     raises (a KeyError) if `grey_supply_source` has no scrap-EAF equivalent (e.g. any
     "gsct-YYYY" source -- only "steel_iq" carries scrap-EAF fits).
 
@@ -875,8 +709,9 @@ def load_raw_future_inputs(
         raise ValueError(f"Unknown co2_int_source '{co2_int_source}' (choose from {ms.CO2_INT_SOURCES})")
     grey_ef = grey_ef_3tech = scrap_ef = None
     if co2_int_source == "steel-iq":
-        # Same route group / scenario decisions as the curves above (MIC3 tracks -> baseline).
-        co2_scenario = ms.steel_iq_co2_scenario(grey_scenario)
+        # Same route group / scenario decisions as the curves above (fit-variant sources map to
+        # their own intensity scenario, MIC3 tracks to the baseline; see ms.resolve_co2_scenario).
+        co2_scenario = ms.resolve_co2_scenario(grey_supply_source)
         grey_ef = load_steel_iq_emission_factors(ms.resolve_grey_route_group(False), rs, co2_scenario)
         if include_scrap:
             grey_ef_3tech = load_steel_iq_emission_factors(ms.resolve_grey_route_group(True), rs, co2_scenario)

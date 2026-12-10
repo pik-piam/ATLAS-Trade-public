@@ -1,10 +1,8 @@
-"""Calibration price basis for future runs: the R3 fix experiment.
+"""Calibration price basis for future runs (see docs/calibration_price_basis.md).
 
-R3 (docs/model_review_and_fix_plan.md): demand-side parameters are calibrated at observed
-export unit values, but projections price steel off cost curves, so the preference
-parameters carry base-year price gaps (raised to sigma) that the projection no longer has.
-This module provides the alternative base-year prices compared on branch calib-price-basis
-(config.model_settings.CALIB_PRICE_BASES):
+Demand-side parameters calibrated at observed export unit values carry base-year price gaps
+(raised to sigma) that a projection priced off cost curves no longer has. This module provides
+the alternative base-year prices (config.model_settings.CALIB_PRICE_BASES):
 
     unit_value       P0_i = observed export unit value (unchanged; validation-cache params)
     mix_adjusted_uv  P0_i = W * r_i
@@ -18,7 +16,12 @@ with
     c_i  grey Steel-IQ "combined" curve evaluated at observed calibration-year production
          (capped at the curve's max_supply_Mt); the calibration is grey-only, alpha/theta
          are copied to every technology as before
-    G    production-weighted mean of r_i / c_i, so that Gamma averages 1 ("relative" wedge)
+    G    production-weighted mean of r_i / c_i, so that Gamma averages 1 ("relative" wedge);
+         with --wedge-benchmark median, Gamma is instead normalised so its production-weighted
+         median is 1 (the median region is priced at its own cost)
+
+With --wedge-form add, the projection shifts every curve of region i by m_i = (Gamma_i - 1) * c_i
+EUR/t instead of multiplying it by Gamma_i (same base-year prices and alpha/theta).
 
 Every basis except unit_value recalibrates alpha/theta/PM0 from the calibration year's data
 and rescales the ad-valorem trade costs so their base-year EUR/t is unchanged.
@@ -44,6 +47,7 @@ from supply_curves import curve_class_for
 # unscaled. For the qty_of_price elasticity curve, scaling base_price gives the same thing.
 CURVE_PRICE_FIELDS = {
     "exp": ("scale",),
+    "exp_off": ("scale", "offset"),
     "power": ("anchor", "a"),
     "linear": ("intercept", "slope"),
     "ols": ("intercept", "slope"),
@@ -203,10 +207,62 @@ def scale_curve_price(spec: dict, factor: float) -> dict:
     return out
 
 
-def apply_price_wedge(curves_by_tech: dict, wedge: dict) -> dict:
-    """Scale every technology's supply curve of region i by wedge[i] (regions not in it: 1)."""
+# Additive level parameter of each supply-curve type: adding m to it turns price(q) into
+# price(q) + m. "exp" has none and becomes "exp_off" (scale * exp(rate * q) + offset).
+CURVE_SHIFT_FIELD = {
+    "exp_off": "offset",
+    "power": "anchor",
+    "linear": "intercept",
+    "ols": "intercept",
+    "log_linear": "anchor",
+    "sigma": "lower",
+    "sigma_anchored": "anchor",
+}
+
+
+def shift_curve_price(spec: dict, shift: float) -> dict:
+    """Return a copy of a {"type", "params"} curve dict with `shift` EUR/t added to its price."""
+    out = copy.deepcopy(spec)
+    ctype = str(spec["type"]).strip().lower()
+    if ctype == "exp":
+        out["type"], ctype = "exp_off", "exp_off"
+        out["params"]["offset"] = 0.0
+    field = CURVE_SHIFT_FIELD.get(ctype)
+    if field is None:
+        raise ValueError(f"No additive price field for supply-curve type '{spec['type']}' (--wedge-form add)")
+    out["params"][field] = float(out["params"][field]) + shift
+    return out
+
+
+def wedge_shift(wedge: dict, cost: dict) -> dict:
+    """Additive wedge m_i = (Gamma_i - 1) * c_i (EUR/t) from Gamma_i and the calibration costs c_i."""
+    missing = [r for r in wedge if r not in cost or not np.isfinite(cost[r])]
+    if missing:
+        raise ValueError(f"Additive wedge: no calibration cost c_i for regions {missing}")
+    return {r: (g - 1.0) * float(cost[r]) for r, g in wedge.items()}
+
+
+def apply_price_wedge(curves_by_tech: dict, wedge: dict, cost: dict | None = None,
+                      form: str | None = None) -> dict:
+    """Apply the calibration wedge to every technology's supply curve of region i.
+
+    form "mult" (ms.CALIB_WEDGE_FORM default): price x wedge[i]. form "add": price +
+    (wedge[i] - 1) * cost[i], with cost = the calibration costs c_i (needed then).
+    Regions not in `wedge` are left as they are.
+    """
+    form = form or ms.CALIB_WEDGE_FORM
     if not wedge or all(abs(g - 1.0) < 1e-15 for g in wedge.values()):
         return curves_by_tech
+    if form == "add":
+        if cost is None:
+            raise ValueError("apply_price_wedge(form='add') needs the calibration costs c_i")
+        m = wedge_shift(wedge, cost)
+        return {
+            tech: {reg: shift_curve_price(spec, m[reg]) if reg in m else spec for reg, spec in by_region.items()}
+            for tech, by_region in curves_by_tech.items()
+        }
+    if form != "mult":
+        raise ValueError(f"Unknown wedge form '{form}' (choose from {ms.CALIB_WEDGE_FORMS})")
     return {
         tech: {reg: scale_curve_price(spec, wedge.get(reg, 1.0)) for reg, spec in by_region.items()}
         for tech, by_region in curves_by_tech.items()
@@ -222,6 +278,14 @@ class PriceBasisCalibration:
     params: tuple                 # same layout as the validation-cache params tuple
     wedge: dict                   # {region: Gamma_i} at the calibration year
     diagnostics: pd.DataFrame     # per-region ingredients (see reference_prices)
+    cost: dict = dataclasses.field(default_factory=dict)  # {region: c_i}, EUR/t (additive wedge)
+
+
+def weighted_median(x: pd.Series, w: pd.Series) -> float:
+    """Weighted median: the smallest x whose cumulative weight reaches half the total."""
+    x = x.dropna().sort_values()
+    cw = w.reindex(x.index).fillna(0.0).cumsum()
+    return float(x[cw >= 0.5 * cw.iloc[-1]].iloc[0])
 
 
 def _year_data(region_set: str, year: int):
@@ -253,13 +317,14 @@ def averaged_wedge(region_set: str, regions, grey_fits: pd.DataFrame, mix: pd.Da
         rows[f"G_{y}"] = pd.Series(float(np.average(d["r_mix_adj"] / d["cost"],  # G_y, ~1/550
                                                      weights=d["production_mt"].fillna(0.0))), index=d.index)
         rows[f"price_level_{y}"] = 1.0 / rows[f"G_{y}"]                           # 1/G_y, EUR/t
+        rows[f"prod_mt_{y}"] = d["production_mt"]                                 # weights (median benchmark)
     per_year = pd.DataFrame(rows)
     gamma = np.exp(np.log(per_year[list(years)]).mean(axis=1))
     return gamma, per_year
 
 
 def recalibrate(basis: str, *, calib_year: int, region_set: str, regions, elasticities: dict,
-                variant: str, grey_fits: pd.DataFrame) -> PriceBasisCalibration:
+                grey_fits: pd.DataFrame) -> PriceBasisCalibration:
     """Calibrate the calibration year at `basis`'s reference prices.
 
     Loads the calibration year's production and trade exactly as run_history_validation.py
@@ -268,7 +333,11 @@ def recalibrate(basis: str, *, calib_year: int, region_set: str, regions, elasti
 
     "mix_adjusted" with ms.CALIB_WEDGE_AVG: Gamma_i from averaged_wedge (PRICE_REF_YEARS), and
     P0_i = Gamma_i * c_i at the calibration year's output, so the projection still starts at P0.
+    "mix_adjusted" with ms.CALIB_WEDGE_BENCHMARK "median": Gamma_i divided by its production-weighted
+    median (applied before lambda).
     "mix_adjusted" with ms.CALIB_WEDGE_LAMBDA = lambda != 1: Gamma_i is replaced by Gamma_i**lambda.
+    ms.CALIB_WEDGE_FORM only changes how the projection applies Gamma (apply_price_wedge); the
+    calibration itself is the same for "mult" and "add".
     """
     data, prod = _year_data(region_set, calib_year)
     if sorted(data["regions"]) != sorted(regions):
@@ -292,6 +361,24 @@ def recalibrate(basis: str, *, calib_year: int, region_set: str, regions, elasti
         diag["ref_price"] = gamma * diag["cost"]
         wedge = gamma.to_dict()
         ref = diag["ref_price"].to_dict()
+    if basis == "mix_adjusted" and ms.CALIB_WEDGE_BENCHMARK == "median":
+        # Median benchmark: divide Gamma by its production-weighted median M (weights: mean
+        # production over PRICE_REF_YEARS with --wedge-avg, else the calibration year's), so the
+        # median region gets Gamma = 1. The per-year wedge_<y> columns stay mean-benchmarked.
+        if ms.CALIB_WEDGE_AVG:
+            weights = diag[[f"prod_mt_{y}" for y in ms.PRICE_REF_YEARS]].mean(axis=1)
+        else:
+            weights = diag["production_mt"]
+        bench = weighted_median(diag["wedge"], weights)
+        median_region = (diag["wedge"] - bench).abs().idxmin()
+        print(f"[calib] wedge benchmark: production-weighted median Gamma = {bench:.4f} ({median_region}); "
+              "all Gamma divided by it")
+        diag["wedge_mean_benchmark"] = diag["wedge"]
+        diag["wedge_benchmark_M"] = bench
+        diag["wedge"] = diag["wedge"] / bench
+        diag["ref_price"] = diag["wedge"] * diag["cost"]
+        wedge = diag["wedge"].to_dict()
+        ref = diag["ref_price"].to_dict()
     lam = float(getattr(ms, "CALIB_WEDGE_LAMBDA", 1.0))
     if basis == "mix_adjusted" and abs(lam - 1.0) > 1e-12:
         # lambda dial: keep Gamma**lambda in prices/curves, the rest goes into alpha/theta.
@@ -301,8 +388,13 @@ def recalibrate(basis: str, *, calib_year: int, region_set: str, regions, elasti
         wedge = diag["wedge"].to_dict()
         ref = diag["ref_price"].to_dict()
     params = calibrate_model_params(
-        calib_year, data, elasticities, variant=variant,
+        calib_year, data, elasticities,
         ref_price_override=ref,
         trade_cost_ref_price={r: unit_value[r] for r in exporters},
     )
-    return PriceBasisCalibration(params=params, wedge=wedge, diagnostics=diag)
+    # Grey costs c_i exist only for the cost-based bases (unit_value / mix_adjusted_uv have no
+    # "cost" column); they are only read by the additive wedge form.
+    cost = diag["cost"].astype(float).to_dict() if "cost" in diag.columns else {}
+    if basis == "mix_adjusted" and ms.CALIB_WEDGE_FORM == "add":
+        diag["wedge_shift_eur_t"] = pd.Series(wedge_shift(wedge, cost))
+    return PriceBasisCalibration(params=params, wedge=wedge, diagnostics=diag, cost=cost)

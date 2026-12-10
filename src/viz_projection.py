@@ -18,7 +18,6 @@ from config import model_settings as ms
 from supply_curves import build_curve_from_fit_row, registered_fit_models
 
 
-MODEL_VARIANT = "no_cet"
 TARGET_SCENARIO = "SSP2_NPi"
 
 MAJOR_REGIONS = ["CHA", "EUR", "IND", "USA", "JPN", "REF"]
@@ -355,30 +354,18 @@ def plot_consumption(df_qdc, regions_plot, title_suffix=""):
     return fig
 
 
-def plot_all_prices(df_pdc, df_pd, df_pm, regions_plot, df_psc=None, df_pe=None):
-    if MODEL_VARIANT == "cet":
-        specs = [
-            (df_pdc, "price_comp", "(a)  Composite Consumer Price  PDC"),
-            (df_pd,  "price_dom",  "(b)  Domestic Price  PD"),
-            (df_pm,  "price_imp",  "(c)  Composite Import Price  PM"),
-            (df_psc, "price_agg",  "(d)  Producer Price  PSC"),
-            (df_pe,  "price_exp",  "(e)  Export Price  PE"),
-        ]
-        fig, axes = plt.subplots(2, 3, figsize=(18, 9), sharey=False)
-        axes_flat = axes.flatten()
-        axes_flat[-1].set_visible(False)
-    else:
-        # PDC, PD and PM are CES price indices; PSC is the tonnage-weighted average
-        # producer price (EUR/t) over technologies, drawn when the cache carries it.
-        specs = [
-            (df_pdc, "price_comp", "(a)  Composite Consumer Price Index  PDC"),
-            (df_pd,  "price_dom",  "(b)  Domestic Price Index  PD"),
-            (df_pm,  "price_imp",  "(c)  Composite Import Price Index  PM"),
-        ]
-        if df_psc is not None and not df_psc.empty and "price_agg" in df_psc.columns:
-            specs.append((df_psc, "price_agg", "(d)  Avg. Producer Price  PSC"))
-        fig, axes = plt.subplots(1, len(specs), figsize=(6 * len(specs), 5), sharey=False)
-        axes_flat = axes.flatten()
+def plot_all_prices(df_pdc, df_pd, df_pm, regions_plot, df_psc=None):
+    # PDC, PD and PM are CES price indices; PSC is the tonnage-weighted average
+    # producer price (EUR/t) over technologies, drawn when the cache carries it.
+    specs = [
+        (df_pdc, "price_comp", "(a)  Composite Consumer Price Index  PDC"),
+        (df_pd,  "price_dom",  "(b)  Domestic Price Index  PD"),
+        (df_pm,  "price_imp",  "(c)  Composite Import Price Index  PM"),
+    ]
+    if df_psc is not None and not df_psc.empty and "price_agg" in df_psc.columns:
+        specs.append((df_psc, "price_agg", "(d)  Avg. Producer Price  PSC"))
+    fig, axes = plt.subplots(1, len(specs), figsize=(6 * len(specs), 5), sharey=False)
+    axes_flat = axes.flatten()
 
     for ax, (df_, col, title) in zip(axes_flat, specs):
         for r in regions_plot:
@@ -870,13 +857,12 @@ def plot_sensitivity_bands_trade(central_dfs, sens_all, regions_plot, side="exp"
 
     BAND_COLORS = {
         "sigma_imp": "#4DBBD5", "sigma_dom": "#00A087",
-        "sigma_exp": "#E64B35", "eta_s":     "#F39B7F",
+        "eta_s":     "#F39B7F",
         "eps_d":     "#8491B4",
     }
     BAND_LABELS = {
         "sigma_imp": "σ_imp  (import subst. 3.0–8.0)",
         "sigma_dom": "σ_ces  (dom. subst. 2.0–4.0)",
-        "sigma_exp": "σ_cet  (export alloc. 1.0–3.0)",
         "eta_s":     "η_s  (supply elas. 0.4–2.0)",
         "eps_d":     "ε_d  (demand elas. 0.0–0.3)",
     }
@@ -2268,15 +2254,13 @@ def generate_future_figures(
     fab_file,
     region_csv,
     geojson_cache,
-    model_variant,
     target_scenario,
     steel_exp_curve_fits=None,
     supply_base_levels=None,
     supply_eta=None,
 ):
     """Orchestrate all future-visualization outputs and save to disk."""
-    global MODEL_VARIANT, TARGET_SCENARIO, ALL_REGIONS
-    MODEL_VARIANT = model_variant
+    global TARGET_SCENARIO, ALL_REGIONS
     TARGET_SCENARIO = target_scenario
     ALL_REGIONS = [r for r in ALL_REGIONS_ORDER if r in regions]
     all_regions = ALL_REGIONS
@@ -2420,12 +2404,12 @@ def generate_future_figures(
 
         if split_tech_mode:
             prices_fig = _stack_figures_vertical([
-                plot_all_prices(fdfs["pdc"], fdfs["pd"], fdfs["pm"], all_regions, df_psc=fdfs.get("psc"), df_pe=fdfs.get("pe")),
+                plot_all_prices(fdfs["pdc"], fdfs["pd"], fdfs["pm"], all_regions, df_psc=fdfs.get("psc")),
                 plot_tech_prices(green["pd"], green["pm"], green["psc"], all_regions, tech_label=f" — {green['label']}"),
                 plot_tech_prices(grey["pd"], grey["pm"], grey["psc"], all_regions, tech_label=f" — {grey['label']}"),
             ])
         else:
-            prices_fig = plot_all_prices(fdfs["pdc"], fdfs["pd"], fdfs["pm"], all_regions, df_psc=fdfs.get("psc"), df_pe=fdfs.get("pe"))
+            prices_fig = plot_all_prices(fdfs["pdc"], fdfs["pd"], fdfs["pm"], all_regions, df_psc=fdfs.get("psc"))
         if prices_fig is not None:
             path = output_dir / f"Future_{scen_name}_AllPrices.png"
             prices_fig.savefig(path, dpi=200, bbox_inches="tight")
@@ -2532,7 +2516,7 @@ def generate_future_figures(
             first_sorted = sorted(sensitivity_results[first_param].keys())
             mid_dfs_comb = sensitivity_results[first_param][first_sorted[len(first_sorted) // 2]]
 
-            trade_params = ["sigma_imp", "sigma_dom", "sigma_exp"]
+            trade_params = ["sigma_imp", "sigma_dom"]
             sd_params = ["eta_s", "eps_d"]
             sens_trade = {p: sensitivity_results[p] for p in trade_params if p in sensitivity_results}
             sens_sd = {p: sensitivity_results[p] for p in sd_params if p in sensitivity_results}

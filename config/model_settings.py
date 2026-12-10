@@ -47,8 +47,6 @@ TARGET_SCENARIO = "Baseline"           # target scenario label
 PROJ_YEARS = list(range(2025, 2071, 5))  # projection years: 2025, 2030, ..., 2070
 
 # Runtime switches used by future projection script
-MODEL_VARIANT_DEFAULT = "no_cet"  # Choose "cet" (with CET module) or "no_cet" (without CET module).
-REPLOT_ONLY = False               # If True, skip model runs and only regenerate figures from existing outputs.
 GENERATE_FIGURES = True           # If False, skip figure generation (useful for debugging or if you only want raw outputs).
 
 # Export subsidy configuration
@@ -75,78 +73,24 @@ CBAM_BASIS_TITLES = {
 }
 
 
-# Import-average share w of a "tech"-basis CBAM blend (--cbam-import-weight; drivers
-# ["cbam_import_weight"], see src/policy.py cbam_import_weight_from_drivers): every tonne of
-# tech e shipped i -> j pays gap * [(1 - w) * ef_e,i + w * ef_imp,ij], rebate blended alike.
-CBAM_IMPORT_WEIGHT_DEFAULT = 0.0
-CBAM_IMPORT_WEIGHT = CBAM_IMPORT_WEIGHT_DEFAULT   # set from --cbam-import-weight (CBAM_BASIS pattern)
-# The export rebate's own import-average weight (--cbam-rebate-import-weight; drivers
-# ["cbam_rebate_import_weight"]). None (default) = the same as CBAM_IMPORT_WEIGHT.
-CBAM_REBATE_IMPORT_WEIGHT = None
-# Which average the two weights blend the per-tech CBAM/rebate with (--cbam-blend-basis;
-# drivers["cbam_blend_basis"]): "import_mix" (default, per-exporter shipment mix) or
-# "production_mix" (exporter's production mix).
-CBAM_BLEND_BASES = ("import_mix", "production_mix")
-CBAM_BLEND_BASIS_DEFAULT = "import_mix"
-CBAM_BLEND_BASIS = CBAM_BLEND_BASIS_DEFAULT
-_BLEND_KEY = {"import_mix": "imp", "production_mix": "prod"}
-_BLEND_TEXT = {"import_mix": "average of imports (per exporter)", "production_mix": "average of the exporter's production"}
+def cbam_key_tag(basis=None) -> str:
+    """Cache-key tag of a CBAM basis: "" for the default "tech" basis, "_cbam-imp"/"_cbam-prod"
+    for the averaged bases. Defaults to the process-wide CBAM_BASIS."""
+    return CBAM_BASIS_KEY_TAG.get(basis or CBAM_BASIS, "")
 
 
-def _resolved_weights(import_weight=None, rebate_weight=None, *, use_globals=True):
-    w = (CBAM_IMPORT_WEIGHT if use_globals else 0.0) if import_weight is None else float(import_weight)
-    if rebate_weight is None and use_globals:
-        rebate_weight = CBAM_REBATE_IMPORT_WEIGHT
-    w_r = w if rebate_weight is None else float(rebate_weight)
-    return w, w_r
-
-
-def cbam_key_tag(basis=None, import_weight=None, rebate_weight=None, blend_basis=None) -> str:
-    """Cache-key tag of a CBAM setting: "" for the plain "tech" basis, "_cbam-imp"/"_cbam-prod"
-    for the averaged bases, "_cbam-impw<pct>" for a tech/import-average blend (w > 0), and
-    "_cbam-impw<pct>-rbw<pct>" when the export rebate's weight differs from the CBAM's;
-    "prodw" instead of "impw" when blending with the production average.
-    Defaults to the process-wide CBAM_BASIS / CBAM_IMPORT_WEIGHT / CBAM_REBATE_IMPORT_WEIGHT /
-    CBAM_BLEND_BASIS."""
-    basis = basis or CBAM_BASIS
-    w, w_r = _resolved_weights(import_weight, rebate_weight)
-    b = _BLEND_KEY[blend_basis or CBAM_BLEND_BASIS]
-    if basis == "tech" and w_r != w:
-        return f"_cbam-{b}w{round(w * 100):d}-rbw{round(w_r * 100):d}"
-    if basis == "tech" and w > 0:
-        return f"_cbam-{b}w{round(w * 100):d}"
-    return CBAM_BASIS_KEY_TAG.get(basis, "")
-
-
-def cbam_basis_title(basis_or_meta=None, import_weight=None, rebate_weight=None, blend_basis=None) -> str:
-    """Figure-title label of a CBAM setting. Accepts the basis string (plus the weights) or a
-    cache's "meta" dict; caches written before the basis was recorded (no "cbam_basis" in
-    meta) are "tech" runs, before the weights were recorded unblended ones, and before the
-    blend basis was recorded import-average blends."""
-    if isinstance(basis_or_meta, dict):
-        basis = basis_or_meta.get("cbam_basis")
-        import_weight = basis_or_meta.get("cbam_import_weight", import_weight)
-        rebate_weight = basis_or_meta.get("cbam_rebate_import_weight", rebate_weight)
-        blend_basis = basis_or_meta.get("cbam_blend_basis", blend_basis)
-    else:
-        basis = basis_or_meta
+def cbam_basis_title(basis_or_meta=None) -> str:
+    """Figure-title label of a CBAM basis. Accepts the basis string or a cache's "meta" dict;
+    caches written before the basis was recorded (no "cbam_basis" in meta) are "tech" runs."""
+    basis = basis_or_meta.get("cbam_basis") if isinstance(basis_or_meta, dict) else basis_or_meta
     basis = basis or CBAM_BASIS_DEFAULT
-    blend_text = _BLEND_TEXT[blend_basis or CBAM_BLEND_BASIS_DEFAULT]
-    w, w_r = _resolved_weights(import_weight or 0.0, rebate_weight, use_globals=False)
-    if basis == "tech" and (w > 0 or w_r > 0):
-        def mix(x):
-            pct = round(x * 100)
-            return f"{100 - pct}% by technology, {pct}% {blend_text}"
-        if w_r == w:
-            return f"CBAM on CO2 intensity: {mix(w)}"
-        return f"CBAM on CO2 intensity: {mix(w)}; export rebate: {mix(w_r)}"
     return CBAM_BASIS_TITLES.get(basis, f"CBAM basis: {basis}")
 
-# Calibration price basis for future runs (--calib-price-basis; src/calib_prices.py; the R3
-# fix experiment in docs/model_review_and_fix_plan.md §3.1). Which base-year price per region
+# Calibration price basis for future runs (--calib-price-basis; src/calib_prices.py; see
+# docs/calibration_price_basis.md). Which base-year price per region
 # alpha/theta/PM0 are calibrated at:
 #   - "unit_value": observed export unit value of TRADE_CATEGORY (validation-cache params; the
-#     default before the R3 fix).
+#     default before the price-basis options).
 #   - "mix_adjusted_uv": world average unit value x the region's product-mix-adjusted relative
 #     price (A_3h price_idx_hs6, geometric mean over PRICE_REF_YEARS). Only the reference price
 #     changes; projections still run on the cost curves.
@@ -159,7 +103,7 @@ def cbam_basis_title(basis_or_meta=None, import_weight=None, rebate_weight=None,
 # Cache-key tags stay per basis (not per default): "unit_value" is untagged, so caches written
 # before "mix_adjusted" became the default keep their meaning.
 CALIB_PRICE_BASES = ("unit_value", "mix_adjusted_uv", "mix_adjusted", "cost")
-CALIB_PRICE_BASIS_DEFAULT = "mix_adjusted"   # Option 2 of the R3 fix
+CALIB_PRICE_BASIS_DEFAULT = "mix_adjusted"   # Option 2, see docs/calibration_price_basis.md
 CALIB_PRICE_BASIS = CALIB_PRICE_BASIS_DEFAULT   # set from --calib-price-basis (CBAM_BASIS pattern)
 CALIB_PRICE_BASIS_KEY_TAG = {"mix_adjusted_uv": "_pb-mixuv", "mix_adjusted": "_pb-mixw", "cost": "_pb-cost"}
 # Years whose A_3h relative prices are averaged (geometric mean); the calibration year itself
@@ -179,18 +123,41 @@ CALIB_WEDGE_AVG = False
 # lambda dial (--wedge-lambda): P0_i = Gamma_i**lambda * c_i and curves x Gamma_i**lambda;
 # 1 = Option 2 (mix_adjusted), 0 = Option 3 (cost prices, wedge left in alpha). mix_adjusted only.
 CALIB_WEDGE_LAMBDA = 1.0
+# Benchmark of the "mix_adjusted" wedge (--wedge-benchmark):
+#   "mean"   -- G = production-weighted mean of r_i / c_i, Gamma averages 1 (Option 2);
+#   "median" -- Gamma_i is then divided by its production-weighted median, so the median
+#               region (China) gets Gamma = 1 and is priced at its own cost. Relative Gammas,
+#               and so alpha/theta, are unchanged; only the price level moves.
+CALIB_WEDGE_BENCHMARKS = ("mean", "median")
+CALIB_WEDGE_BENCHMARK = "mean"
+# Form of the "mix_adjusted" wedge in the projection (--wedge-form):
+#   "mult" -- every technology's curve of region i is multiplied by Gamma_i(t) (Option 2);
+#   "add"  -- every curve is shifted by m_i(t) = (Gamma_i(t) - 1) * c_i EUR/t instead
+#             (c_i = grey cost at calibration output), so the green-grey cost gap, and so the
+#             carbon price that makes green competitive, are as with cost prices (Option 2b).
+#   Base-year prices and alpha/theta are the same for both.
+CALIB_WEDGE_FORMS = ("mult", "add")
+CALIB_WEDGE_FORM = "mult"
 
 
 def calib_price_key_tag(basis: str | None = None, wedge_path: str | None = None,
-                        wedge_avg: bool | None = None, wedge_lambda: float | None = None) -> str:
+                        wedge_avg: bool | None = None, wedge_lambda: float | None = None,
+                        wedge_benchmark: str | None = None, wedge_form: str | None = None) -> str:
     """Cache-key tag for the calibration price basis (and wedge path); "" for "unit_value"."""
     basis = basis or CALIB_PRICE_BASIS
     tag = CALIB_PRICE_BASIS_KEY_TAG.get(basis, "")
     wedge_path = wedge_path or PRICE_WEDGE_PATH
     wedge_avg = CALIB_WEDGE_AVG if wedge_avg is None else wedge_avg
     wedge_lambda = CALIB_WEDGE_LAMBDA if wedge_lambda is None else wedge_lambda
+    wedge_benchmark = wedge_benchmark or CALIB_WEDGE_BENCHMARK
+    wedge_form = wedge_form or CALIB_WEDGE_FORM
     if basis == "mix_adjusted" and wedge_avg:
         tag += "-gavg"
+    # Same tags as the earlier scratch runs ("-gmed", "-add"), so their caches stay valid.
+    if basis == "mix_adjusted" and wedge_benchmark == "median":
+        tag += "-gmed"
+    if basis == "mix_adjusted" and wedge_form == "add":
+        tag += "-add"
     if basis == "mix_adjusted" and abs(wedge_lambda - 1.0) > 1e-12:
         tag += f"-l{round(wedge_lambda * 100):03d}"
     if basis == "mix_adjusted" and wedge_path != PRICE_WEDGE_PATH_DEFAULT:
@@ -201,66 +168,10 @@ def calib_price_key_tag(basis: str | None = None, wedge_path: str | None = None,
 # run_future_scenarios.py; drivers["scrap_cap_Mt"], eq_scrap_cap in src/core_equation.py).
 # Applied only when scrap is an active technology (green-grey-scrap). The cap per year is
 # the world sum of A_6d's value_mt + excess_scrap_mt (all REMIND-MFA scrap: BOF + EAF use +
-# excess) divided by SCRAP_PER_T_EAF; see docs/model_review_and_fix_plan.md section 3.3a.
+# excess) divided by SCRAP_PER_T_EAF.
 SCRAP_CAP = True
 SCRAP_PER_T_EAF = 1.1          # t scrap per t scrap-EAF crude steel
 SCRAP_CAP_KEY_TAG = "_scap"    # cache-key tag, only when the cap is applied
-
-# HBI market (--hbi-market in run_future_scenarios.py; drivers["hbi_market"] in
-# src/core_equation.py, inputs from src/hbi_market.py). Green steel is then made from HBI
-# bought on its own Armington market (domestic HBI vs imported HBI) plus a flat EAF
-# conversion cost, instead of following the integrated TRACE "combined" curve. TRACE's
-# combined curve is exactly its "hbi" curve plus the "steel" (EAF) cost on the same
-# quantity axis, so the HBI curve is the one scarce resource shared by integrated green
-# steel and HBI exports. Multi-tech (green-grey / green-grey-scrap) future runs only.
-HBI_MARKET = False
-HBI_MARKET_KEY_TAG = "_hbi"      # cache-key tag, only when the HBI market is on
-HBI_PER_T_STEEL = 1.0            # t HBI per t green steel; 1:1 as in TRACE's curves
-HBI_TRADE_CATEGORY = "driron"    # A_3f category for HBI freight and tariff rates (HS 720310/720390)
-HBI_TRADE_COST_AVG_WINDOW = 3    # years averaged for --calib-year average[-Y], as for steel
-# Surcharge per t of imported HBI used in green steel, EUR/t, on top of freight and tariff
-# (--hbi-import-surcharge). Added to the delivered price, so it enters both the choice between
-# own and imported HBI and green steel's HBI cost. Not scaled by the calibration price wedge.
-HBI_IMPORT_SURCHARGE = 11.0
-HBI_IMPORT_SURCHARGE_DEFAULT = 11.0
-# HBI Armington elasticities (--hbi-sigma-dom / --hbi-sigma-imp): domestic vs imported HBI,
-# and between HBI import origins. None = the steel values of the elasticity profile
-# (sigma_dom / sigma_imp). Set values are tagged in the cache key ("-sd<v>", "-si<v>").
-HBI_SIGMA_DOM: float | None = None
-HBI_SIGMA_IMP: float | None = None
-# HBI import shares by origin (--hbi-alpha): "equal" (1/(n-1), default) or "steel" (the
-# calibrated steel alpha of the run, so HBI trade follows base-year steel trade). Tag "-asteel".
-HBI_ALPHA_MODES = ("equal", "steel")
-HBI_ALPHA_MODE = "equal"
-
-
-def hbi_market_key_tag(
-    enabled: bool | None = None,
-    surcharge: float | None = None,
-    sigma_dom: float | None = None,
-    sigma_imp: float | None = None,
-    alpha_mode: str | None = None,
-) -> str:
-    """Cache-key tag of an HBI-market run: "_hbi", plus "-s<EUR/t>" for a non-default surcharge
-    and "-sd<v>" / "-si<v>" for HBI elasticities set apart from steel's. Arguments default to
-    the process-wide HBI_* settings (run_future_scenarios.py); the club passes its own."""
-    if not (HBI_MARKET if enabled is None else enabled):
-        return ""
-    surcharge = HBI_IMPORT_SURCHARGE if surcharge is None else float(surcharge)
-    sigma_dom = HBI_SIGMA_DOM if sigma_dom is None else sigma_dom
-    sigma_imp = HBI_SIGMA_IMP if sigma_imp is None else sigma_imp
-    tag = HBI_MARKET_KEY_TAG
-    if abs(surcharge - HBI_IMPORT_SURCHARGE_DEFAULT) > 1e-12:
-        tag += f"-s{surcharge:g}"
-    if sigma_dom is not None:
-        tag += f"-sd{float(sigma_dom):g}"
-    if sigma_imp is not None:
-        tag += f"-si{float(sigma_imp):g}"
-    mode = HBI_ALPHA_MODE if alpha_mode is None else alpha_mode
-    if mode == "steel":
-        tag += "-asteel"
-    return tag
-
 
 def scrap_cap_by_year(region_set: str | None = None, per_t: float | None = None) -> dict[int, float]:
     """Global scrap cap {year: Mt of scrap-EAF steel} from A_6d (see SCRAP_CAP above)."""
@@ -271,36 +182,6 @@ def scrap_cap_by_year(region_set: str | None = None, per_t: float | None = None)
     per_t = SCRAP_PER_T_EAF if per_t is None else per_t
     return {int(t): float(v) / per_t for t, v in total.items()}
 
-
-# Carbon-policy coalition (--coalition; drivers["coalition"], see src/policy.py
-# _resolve_carbon_prices): regions that adopt COALITION_ANCHOR's CO2 price and with it its
-# whole policy regime -- domestic carbon cost, CBAM on imports, export rebate -- with no
-# CBAM/rebate among members (zero price gap). Empty = only the anchor is priced.
-COALITION_ANCHOR = "EUR"
-# Process-wide active coalition (sorted tuple) and its cache-key tag, set by
-# run_future_scenarios.py from --coalition (same pattern as CBAM_BASIS).
-COALITION: tuple[str, ...] = ()
-COALITION_KEY_TAG = ""
-# Above this many members the cache-key tag becomes "_coal<n>-<hash>" (MAX_PATH).
-COALITION_KEY_MAX_LISTED = 6
-
-
-def coalition_key_tag(coalition, regions) -> str:
-    """Cache-key tag for a coalition: "_coal-CA-JP-NE" (each member's first two letters,
-    sorted), "" when empty. A member whose two-letter prefix is shared with another model
-    region (ATLAS: CAM/CAN, SAF/SAM) keeps its full code, so the tag stays unambiguous.
-    Coalitions larger than COALITION_KEY_MAX_LISTED become "_coal<n>-<6-char hash>"."""
-    import hashlib
-
-    members = sorted(coalition)
-    if not members:
-        return ""
-    if len(members) > COALITION_KEY_MAX_LISTED:
-        digest = hashlib.sha1("-".join(members).encode()).hexdigest()[:6]
-        return f"_coal{len(members)}-{digest}"
-    prefixes = [str(r)[:2] for r in regions]
-    short = [m[:2] if prefixes.count(m[:2]) == 1 else m for m in members]
-    return "_coal-" + "-".join(short)
 
 # ===== Per-Technology (Green vs Grey Steel) Configuration =====
 # Controls how per-technology trade flows are modeled and aggregated.
@@ -357,7 +238,6 @@ INCLUDE_TARIFFS_IN_TC = True
 #                Typical range: 2.0–4.0. Higher → more import sensitivity.
 #   - sigma_imp: Substitution elasticity between import sources (origin countries).
 #                Typical range: 3.0–8.0. Higher → more competition among exporters.
-#   - sigma_exp: Supply elasticity for exports. Typical range: 1.0–3.0.
 #   - eta_s: Supply-shift elasticity (response to price changes). Typical range: 0.4–2.0.
 #   - eps_d: Demand-shift elasticity. Typical range: 0.0–0.3.
 #
@@ -366,8 +246,7 @@ INCLUDE_TARIFFS_IN_TC = True
 #                 not modeled with independent elasticities).
 DEFAULT_ELAS = {
     "sigma_dom": 6.0,
-    "sigma_imp": 8.0,         # Changed from 4.0 to 3.3 as requested
-    "sigma_exp": 2.0,
+    "sigma_imp": 8.0,
     "eta_s": 1.2,
     "eps_d": 0.1,
     "sigma_tech": 8.0,        # shared by dom + imp nests
@@ -392,7 +271,6 @@ DEFAULT_ELAS = {
 DEFAULT_ELAS_PLASTICS = {
     "sigma_dom": 3.3,
     "sigma_imp": 6.6,
-    "sigma_exp": 2.0,
     "eta_s": 2.0,
     "eps_d": 0.1,
     "sigma_tech": 8.0,        # unused in single-tech plastics runs; kept for dict-shape parity
@@ -423,17 +301,17 @@ ELAS_FUTURE = DEFAULT_ELAS.copy()
 Q_SCALE = 1e6
 
 # Elasticities that enter src/parameters.py::calibrate_model_params. The calibrated shares
-# (alpha, PM0, theta_ces, PDC0, theta_cet) are backed out from base-year data *conditional
+# (alpha, PM0, theta_ces, PDC0) are backed out from base-year data *conditional
 # on these*, so a profile that changes any of them needs its own calibration to keep the
 # benchmark intact: run `python run/run_history_validation.py --elasticity-profile <name>`
 # before `run_future_scenarios.py --elasticity-profile <name>` (see validation_subdir()).
 # sigma_tech, eta_s and eps_d do not enter calibration, so their profiles reuse the default one.
-CALIBRATION_ELASTICITY_KEYS = ("sigma_imp", "sigma_dom", "sigma_exp")
+CALIBRATION_ELASTICITY_KEYS = ("sigma_imp", "sigma_dom")
 
 # Named elasticity profiles selectable via --elasticity-profile in run_future_scenarios.py.
-# "default" always resolves to DEFAULT_ELAS. The non-default profiles below mirror the
-# SENSITIVITY_VALUES spread so calib-year/elasticity sensitivity comparisons (see
-# run/analyze_policy_sensitivity.py) test values already validated elsewhere in the codebase.
+# "default" always resolves to DEFAULT_ELAS. The non-default profiles below are the
+# one-at-a-time perturbations used by the calib-year/elasticity sensitivity comparisons (see
+# run/analyze_policy_sensitivity.py).
 ELASTICITY_PROFILES: dict[str, dict[str, float]] = {
     "default": DEFAULT_ELAS,
     "sigma_imp_4": {**DEFAULT_ELAS, "sigma_imp": 4.0},
@@ -454,7 +332,7 @@ ELASTICITY_PROFILES: dict[str, dict[str, float]] = {
 
 # Cross-factor profiles: sigma_dom, sigma_imp and sigma_tech moved together relative to DEFAULT_ELAS
 # (the entries above vary one at a time). Low / mid / high substitutability across the
-# SENSITIVITY_VALUES ranges; all_high keeps sigma_dom at its default because the tested range
+# one-at-a-time ranges above; all_high keeps sigma_dom at its default because the tested range
 # tops out there (6.0). Registered in ELASTICITY_PROFILES so every --elasticity-profile flag accepts
 # them, but kept out of the one-at-a-time sweeps (viz_sweep_common.default_elasticity_profile_sweep /
 # single_factor_elasticity_profiles) -- pass them explicitly, e.g. --compare-elasticity-profiles all_low,all_high.
@@ -591,9 +469,8 @@ def check_future_options_for_good(run_model: str, share_mode: str, co2price_mode
     if allowed_models is not None and run_model not in allowed_models:
         raise ValueError(
             f"--run-model {run_model} is not supported for good='{g}'; allowed: "
-            f"{allowed_models}. The single-tech/'both' bundles derive demand from REMIND "
-            "technology shares (A_5b) and the green-grey-scrap bundle needs scrap-EAF "
-            f"supply curves -- neither exists for {g}. Use the collapsed CES nest "
+            f"{allowed_models}. The green-grey-scrap bundle needs scrap-EAF "
+            f"supply curves, which do not exist for {g}. Use the collapsed CES nest "
             "(--run-model green-grey with --green-grey-share-mode single-fossil)."
         )
     allowed_modes = good_setting("FUTURE_SHARE_MODES", g)
@@ -631,21 +508,6 @@ def check_region_set_for_good(region_set: str, good: str | None = None) -> None:
             "resolution."
         )
 
-
-# Reference overview of the single-factor elasticity perturbations this model treats as
-# meaningful — kept as documentation, not read by any code path. The machine-readable,
-# actually-wired equivalent is ELASTICITY_PROFILES above (consumed via --elasticity-profile
-# in run_future_scenarios.py and by the calib-year/elasticity-profile sweeps in
-# src/viz_sweep_common.py). The two lists can drift; that's an accepted risk of keeping
-# this as a human-readable summary rather than generating one from the other.
-SENSITIVITY_VALUES = {
-    "sigma_dom": [2.5, 3.8, 4.5, 6.0],
-    "sigma_imp": [4.0, 6.0, 8.0, 10.0],
-    # "sigma_exp": [1.0, 2.0, 3.0],
-    # "eta_s": [0.4, 1.2, 2.0],
-    "eps_d": [0.0, 0.1, 0.3],
-    "sigma_tech": [4.0, 6.0, 8.0, 10.0],
-}
 
 # =============================================================
 # Paths/files
@@ -815,13 +677,19 @@ STEEL_IQ_SOURCE_PREFIX = "steel_iq-"
 # e.g. baseline_2035, which would give one static curve for every projection year; those are
 # deliberately not registered. tests/test_grey_supply_scenarios.py checks every entry here
 # against the data, so re-run it whenever A_11d is regenerated.
-STEEL_IQ_SCENARIOS = (
+# Input-cost (price-shock) tracks:
+STEEL_IQ_PRICE_SHOCK_SCENARIOS = (
     "iron_ore_up5", "iron_ore_up10", "iron_ore_up15", "iron_ore_up37_5", "iron_ore_up50",
     "coking_coal_and_coal_up10", "coking_coal_and_coal_up20", "coking_coal_and_coal_up30",
     "coking_coal_and_coal_up50", "coking_coal_and_coal_up75", "coking_coal_and_coal_up100",
     "combined_iron5_coal10", "combined_iron10_coal20", "combined_iron15_coal30",
     "combined_iron25_coal50", "combined_iron37_5_coal75", "combined_iron50_coal100",
 )
+# Minimum-utilisation tracks: baseline_2026 with every plant run at >= 75 / 85 / 95 % utilisation
+# (merged-ladder curve for "combined"), full multi-year tracks in every route group, with their
+# own A_7b CO2 intensities. Selectable as e.g. --grey-supply-source steel_iq-baseline_2026_mu_85.
+STEEL_IQ_MIN_UTIL_SCENARIOS = ("baseline_2026_mu_75", "baseline_2026_mu_85", "baseline_2026_mu_95")
+STEEL_IQ_SCENARIOS = STEEL_IQ_PRICE_SHOCK_SCENARIOS + STEEL_IQ_MIN_UTIL_SCENARIOS
 
 
 # MIC3 (FORECAST industry model) tracks in the same A_11d files: baseline_2026 plant costs plus
@@ -852,15 +720,60 @@ def _steel_iq_scenario_sources(filename: str) -> dict[str, tuple[str, int | None
     }
 
 
+# LEGACY -- separate A_11d fit files from before the min-utilisation tracks moved into the
+# standard files (STEEL_IQ_MIN_UTIL_SCENARIOS; the standard baseline_2026 is now reconciled too).
+# Kept only to compare old and new runs; remove these sources (and their files) afterwards.
+# Alternative A_11d fit files ("combined" route group only): source name ->
+# (file suffix after "_<region set>_", scenario track in that file, A_7b CO2-intensity scenario).
+# The min-utilisation fits carry only the remind_mfa_carbon_price_zero_2025_2027 track, which
+# A_7b has no intensities for, so they use the baseline_2026 ones (the same 2026 plants).
+# 2-tech runs only (no fossil_unabated / scrap_eaf / total equivalents).
+STEEL_IQ_FIT_VARIANTS: dict[str, tuple[str, str, str]] = {
+    f"{STEEL_IQ_SOURCE_PREFIX}mu{u}": (f"combined_merged_min_util_0.{u}",
+                                       "remind_mfa_carbon_price_zero_2025_2027", "baseline_2026")
+    for u in ("75", "85", "95")
+}
+# Capacity-reconciled fits ("_recon"): plain fits (baseline_2026 track) and the min-utilisation
+# 0.85 fits. These come with every route group, so they also serve scrap-active runs
+# (fossil_unabated + scrap_eaf) and single-fossil runs (total).
+STEEL_IQ_FIT_VARIANTS.update({
+    f"{STEEL_IQ_SOURCE_PREFIX}recon": ("combined_recon", STEEL_IQ_BASELINE_SCENARIO, STEEL_IQ_BASELINE_SCENARIO),
+    f"{STEEL_IQ_SOURCE_PREFIX}mu85r": ("combined_merged_min_util_0.85_recon",
+                                       "remind_mfa_carbon_price_zero_2025_2027", "baseline_2026"),
+})
+# Fit variants with all route groups: source -> {route group: file suffix}. Variants not
+# listed here only have their "combined" curve (2-tech runs only).
+STEEL_IQ_FIT_VARIANT_ROUTES: dict[str, dict[str, str]] = {
+    f"{STEEL_IQ_SOURCE_PREFIX}recon": {g: f"{g}_recon" for g in ("combined", "fossil_unabated", "scrap_eaf", "total")},
+    f"{STEEL_IQ_SOURCE_PREFIX}mu85r": {
+        "combined": "combined_merged_min_util_0.85_recon",
+        **{g: f"{g}_min_util_0.85_recon" for g in ("fossil_unabated", "scrap_eaf", "total")},
+    },
+}
+
+
+def steel_iq_variant_file(source: str, region_set: str, group: str) -> str:
+    """A_11d file of a fit-variant source's route group."""
+    suffix = STEEL_IQ_FIT_VARIANT_ROUTES[source][group] if group != "combined" else STEEL_IQ_FIT_VARIANTS[source][0]
+    return f"A_11d_steel_iq_supply_curve_selected_fit_{region_set}_{suffix}.parquet"
+
+
+def _steel_iq_variant_sources(region_set: str) -> dict[str, tuple[str, int | None]]:
+    return {name: (f"A_11d_steel_iq_supply_curve_selected_fit_{region_set}_{suffix}.parquet", None)
+            for name, (suffix, _, _) in STEEL_IQ_FIT_VARIANTS.items()}
+
+
 GREY_SUPPLY_SOURCES: dict[str, tuple[str, int | None]] = {
     **{f"gsct-{y}": (GSCT_MULTI_YEAR_FILE, y) for y in GSCT_YEARS},
     "steel_iq": ("A_11d_steel_iq_supply_curve_selected_fit_REMIND_combined.parquet", None),
     **_steel_iq_scenario_sources("A_11d_steel_iq_supply_curve_selected_fit_REMIND_combined.parquet"),
+    **_steel_iq_variant_sources("REMIND"),
 }
 GREY_SUPPLY_SOURCES_ATLAS: dict[str, tuple[str, int | None]] = {
     **{f"gsct-{y}": (GSCT_MULTI_YEAR_FILE_ATLAS, y) for y in GSCT_YEARS},
     "steel_iq": ("A_11d_steel_iq_supply_curve_selected_fit_ATLAS_combined.parquet", None),
     **_steel_iq_scenario_sources("A_11d_steel_iq_supply_curve_selected_fit_ATLAS_combined.parquet"),
+    **_steel_iq_variant_sources("ATLAS"),
 }
 GREY_SUPPLY_SOURCES_BY_REGION_SET: dict[str, dict[str, tuple[str, int | None]]] = {
     "REMIND": GREY_SUPPLY_SOURCES,
@@ -872,12 +785,13 @@ GREY_SUPPLY_SOURCE_DEFAULT = "steel_iq"
 # Grey-supply-source values swept as the grey-curve sensitivity dimension by the
 # --mode sensitivity reports (src/viz_sweep_common.py build_run_specs), in addition to
 # GREY_SUPPLY_SOURCE_DEFAULT whenever that isn't the reference. Each entry needs its own
-# cached run per sweep configuration, so this is all 17 STEEL_IQ_SCENARIOS, i.e. 17 extra
-# runs per sweep configuration. Replace with an explicit subset (e.g. the iron_ore_up* /
-# coking_coal_and_coal_up* ladders only) to sweep fewer; append "gsct-YYYY" sources to
-# include those.
+# cached run per sweep configuration, so this is all 17 STEEL_IQ_PRICE_SHOCK_SCENARIOS, i.e.
+# 17 extra runs per sweep configuration (the min-utilisation tracks are a curve-construction
+# choice, not an input-cost shock, so they are not swept). Replace with an explicit subset
+# (e.g. the iron_ore_up* / coking_coal_and_coal_up* ladders only) to sweep fewer; append
+# "gsct-YYYY" sources to include those.
 GREY_SUPPLY_SWEEP_SOURCES: tuple[str, ...] = tuple(
-    f"{STEEL_IQ_SOURCE_PREFIX}{s}" for s in STEEL_IQ_SCENARIOS
+    f"{STEEL_IQ_SOURCE_PREFIX}{s}" for s in STEEL_IQ_PRICE_SHOCK_SCENARIOS
 )
 
 # Scrap-EAF's own supply-curve source, mirroring GREY_SUPPLY_SOURCES' "steel_iq" entry --
@@ -905,10 +819,22 @@ def resolve_grey_supply_scenario(source: str) -> str:
 
     "steel_iq-<scenario>" -> "<scenario>"; plain "steel_iq" -> STEEL_IQ_BASELINE_SCENARIO.
     "gsct-YYYY" files carry no scenario dimension, so the value is moot for them.
+    STEEL_IQ_FIT_VARIANTS sources -> their file's own track.
     """
+    if source in STEEL_IQ_FIT_VARIANTS:
+        return STEEL_IQ_FIT_VARIANTS[source][1]
     if source.startswith(STEEL_IQ_SOURCE_PREFIX):
         return source[len(STEEL_IQ_SOURCE_PREFIX):]
     return STEEL_IQ_BASELINE_SCENARIO
+
+
+def resolve_co2_scenario(source: str) -> str:
+    """Steel-IQ scenario of the A_7b CO2 intensities matching a --grey-supply-source: the curve's
+    own track, except for STEEL_IQ_FIT_VARIANTS sources (their listed intensity scenario) and MIC3
+    tracks (baseline_2026 intensities, see steel_iq_co2_scenario)."""
+    if source in STEEL_IQ_FIT_VARIANTS:
+        return STEEL_IQ_FIT_VARIANTS[source][2]
+    return steel_iq_co2_scenario(resolve_grey_supply_scenario(source))
 
 
 def resolve_grey_route_group(scrap_active: bool) -> str:
@@ -934,16 +860,20 @@ GREY_TOTAL_KEY_TAG = "_gtot"
 def grey_total_curve_active(green_grey_share_mode: str | None, grey_supply_source: str | None,
                             run_green_grey: bool, good: str | None = None) -> bool:
     """True when the 2-tech green-grey bundle's fossil curve is the "total" route group:
-    SINGLE_FOSSIL_TOTAL_CURVE on, --green-grey-share-mode single-fossil, a Steel-IQ source,
+    SINGLE_FOSSIL_TOTAL_CURVE on, --green-grey-share-mode single-fossil, a Steel-IQ source with
+    a "total" file (a STEEL_IQ_FIT_VARIANTS source only if STEEL_IQ_FIT_VARIANT_ROUTES gives it one),
     and a good with fitted supply curves (`good`, default: the process-wide GOOD set from
     --good). Goods without curves (plastics) never read a curve file, so they are never
     "total" runs and their caches carry no GREY_TOTAL_KEY_TAG."""
+    source = grey_supply_source or GREY_SUPPLY_SOURCE_DEFAULT
     return bool(
         SINGLE_FOSSIL_TOTAL_CURVE
         and good_has_supply_curves(good)
         and run_green_grey
         and green_grey_share_mode == "single-fossil"
-        and is_steel_iq_source(grey_supply_source or GREY_SUPPLY_SOURCE_DEFAULT)
+        and is_steel_iq_source(source)
+        and (source not in STEEL_IQ_FIT_VARIANTS
+             or GREY_TOTAL_ROUTE_GROUP in STEEL_IQ_FIT_VARIANT_ROUTES.get(source, {}))
     )
 
 
@@ -963,6 +893,16 @@ def resolve_grey_supply_file(source: str, region_set: str | None = None, scrap_a
     "total" route group instead -- same plants, stretched to REMIND's whole production.
     """
     filename, year = GREY_SUPPLY_SOURCES_BY_REGION_SET[region_set or REGION_SET][source]
+    if source in STEEL_IQ_FIT_VARIANT_ROUTES:
+        if total and scrap_active:
+            raise ValueError("The 'total' grey curve is only defined for 2-tech runs (no scrap technology).")
+        group = GREY_TOTAL_ROUTE_GROUP if total else resolve_grey_route_group(scrap_active)
+        return steel_iq_variant_file(source, region_set or REGION_SET, group), year
+    if source in STEEL_IQ_FIT_VARIANTS:
+        if total or scrap_active:
+            raise ValueError(f"--grey-supply-source {source} only has a 'combined' curve: 2-tech runs "
+                             "(no scrap technology, no single-fossil 'total' curve).")
+        return filename, year
     if is_steel_iq_source(source):
         if total and scrap_active:
             raise ValueError("The 'total' grey curve is only defined for 2-tech runs (no scrap technology).")
@@ -981,6 +921,8 @@ def resolve_scrap_supply_file(source: str, region_set: str | None = None) -> tup
     when scrap is requested without an explicit --grey-supply-source). Raises a clear,
     actionable ValueError rather than a bare KeyError for any other source.
     """
+    if source in STEEL_IQ_FIT_VARIANT_ROUTES:
+        return steel_iq_variant_file(source, region_set or REGION_SET, "scrap_eaf"), None
     sources = SCRAP_SUPPLY_SOURCES_BY_REGION_SET[region_set or REGION_SET]
     key = "steel_iq" if is_steel_iq_source(source) else source
     if key not in sources:
@@ -989,7 +931,7 @@ def resolve_scrap_supply_file(source: str, region_set: str | None = None) -> tup
             "(only 'steel_iq' and its 'steel_iq-<scenario>' variants are available -- there "
             "is no GSCT equivalent for scrap-EAF). Pass --grey-supply-source steel_iq (or a "
             "steel_iq-<scenario>) when requesting scrap as an active technology "
-            "(--run-model green-grey-scrap / single-scrap, or --include-scrap)."
+            "(--run-model green-grey-scrap)."
         )
     return sources[key]
 
@@ -1042,14 +984,14 @@ CACHE_KEY_YEARLY_PARAMS = "yearly_params"      # All yearly calibrated parameter
 CACHE_KEY_AVERAGED_PARAMS = "averaged_params"  # Rolling-window averaged parameters
 
 
-def model_variant_output_dir(model_variant: str) -> str:
-    """Return canonical output folder name for a model variant."""
-    return "output_cet" if model_variant == "cet" else "output_no_cet"
+# Output root. The folder name dates from when the model also had a CET variant; it is kept
+# so existing calibration/validation/future caches stay where the scripts look for them.
+OUTPUT_ROOT = OUTPUTS_DIR / "output_no_cet"
 
 
-def model_output_root(model_variant: str) -> Path:
-    """Root output directory for the selected model variant."""
-    return OUTPUTS_DIR / model_variant_output_dir(model_variant)
+def model_output_root() -> Path:
+    """Root output directory (outputs/output_no_cet)."""
+    return OUTPUT_ROOT
 
 
 def model_input_path(filename: str) -> Path:

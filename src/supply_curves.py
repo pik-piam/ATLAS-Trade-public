@@ -169,6 +169,47 @@ class ExponentialSupplyCurve(SupplyCurve):
 
 
 @dataclass
+class ExpOffsetSupplyCurve(ExponentialSupplyCurve):
+    """Exponential curve shifted by a constant: price = scale * exp(rate * q) + offset.
+
+    Internal type, never an upstream fit tag: made from an "exp" curve by the additive
+    calibration wedge (calib_prices.shift_curve_price, --wedge-form add)."""
+    offset: float = 0.0
+
+    fit_model = "exp_off"
+
+    def evaluate(self, qty_mt=None, price=None, carbon_price=0.0):
+        return super().evaluate(qty_mt=qty_mt, carbon_price=carbon_price) + self.offset
+
+    @classmethod
+    def from_fit_row(cls, row, price_scale: float = 1.0):
+        raise NotImplementedError("'exp_off' curves are derived from 'exp' curves, not read from fit files")
+
+    @classmethod
+    def build_group_equation(cls, m, name, curves, region_set, price_var, qty_var, *,
+                              tech_set=None, carbon_price_param=None, q_scale, description="",
+                              price_shift=None):
+        from gamspy import Parameter, Equation
+        from gamspy.math import exp as gexp, Min
+
+        scale_p = Parameter(m, f"{name}_scale", domain=[region_set],
+                             records=[[reg, c.scale] for reg, c in curves.items()])
+        rate_p = Parameter(m, f"{name}_rate", domain=[region_set],
+                            records=[[reg, c.rate] for reg, c in curves.items()])
+        off_p = Parameter(m, f"{name}_offset", domain=[region_set],
+                           records=[[reg, c.offset] for reg, c in curves.items()])
+        domain = [tech_set, region_set] if tech_set is not None else [region_set]
+        eq = Equation(m, name, domain=domain, description=description)
+        pv = price_var[tech_set, region_set] if tech_set is not None else price_var[region_set]
+        qv = qty_var[tech_set, region_set] if tech_set is not None else qty_var[region_set]
+        cp = _slice_carbon_price(carbon_price_param, tech_set, region_set, price_shift)
+        rhs = (scale_p[region_set] * gexp(Min(rate_p[region_set] * _qty_mt(qv, q_scale), cls.MAX_EXP_ARG))
+               + off_p[region_set] + cp)
+        _assign_equation(eq, tech_set, region_set, pv, rhs)
+        return eq
+
+
+@dataclass
 class PowerSupplyCurve(SupplyCurve):
     anchor: float
     a: float
@@ -536,6 +577,7 @@ def _assign_equation(eq, tech_set, region_set, lhs, rhs):
 
 _REGISTRY: dict[str, type[SupplyCurve]] = {
     "exp": ExponentialSupplyCurve,
+    "exp_off": ExpOffsetSupplyCurve,
     "power": PowerSupplyCurve,
     "linear": LinearSupplyCurve,
     "ols": LinearSupplyCurve,  # A_10a's spelling for the same functional form as "linear"
@@ -559,8 +601,8 @@ def curve_class_for(fit_model: str) -> type[SupplyCurve]:
 
 def registered_fit_models() -> set[str]:
     """fit_model strings this registry can dispatch on, excluding the internal
-    'elasticity' fallback type (which is never an upstream tag)."""
-    return {key for key, cls in _REGISTRY.items() if cls is not ElasticitySupplyCurve}
+    'elasticity' fallback and 'exp_off' (additive-wedge) types (never upstream tags)."""
+    return {key for key, cls in _REGISTRY.items() if cls not in (ElasticitySupplyCurve, ExpOffsetSupplyCurve)}
 
 
 def build_curve_from_fit_row(row, price_scale: float = 1.0) -> SupplyCurve:
