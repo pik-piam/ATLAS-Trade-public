@@ -21,7 +21,7 @@ from projection import (
     load_raw_future_inputs,
 )
 
-_BASELINE_FILE = ms.model_input_path(ms.GREY_SUPPLY_SOURCES["steel_iq"][0])
+_BASELINE_FILE = ms.model_input_path(ms.GREY_SUPPLY_SOURCES["steel_iq"])
 needs_data = pytest.mark.skipif(not _BASELINE_FILE.exists(), reason="A_11d model inputs not available")
 
 SCENARIO = ms.STEEL_IQ_SCENARIOS[0]
@@ -30,26 +30,25 @@ SCENARIO = ms.STEEL_IQ_SCENARIOS[0]
 def test_scenario_resolution():
     assert ms.resolve_grey_supply_scenario("steel_iq") == ms.STEEL_IQ_BASELINE_SCENARIO
     assert ms.resolve_grey_supply_scenario("steel_iq-iron_ore_up10") == "iron_ore_up10"
-    # GSCT files have no scenario dimension -- the baseline value is moot but must not raise.
-    assert ms.resolve_grey_supply_scenario("gsct-2021") == ms.STEEL_IQ_BASELINE_SCENARIO
+
+
+def test_no_gsct_sources():
+    for sources in ms.GREY_SUPPLY_SOURCES_BY_REGION_SET.values():
+        assert all(ms.is_steel_iq_source(s) for s in sources), sorted(sources)
 
 
 @pytest.mark.parametrize("region_set", ["REMIND", "ATLAS"])
 def test_scenario_sources_follow_steel_iq_route_group_logic(region_set):
     src = "steel_iq-coking_coal_and_coal_up20"
-    combined, _ = ms.resolve_grey_supply_file(src, region_set, scrap_active=False)
-    fossil, _ = ms.resolve_grey_supply_file(src, region_set, scrap_active=True)
-    assert combined == ms.resolve_grey_supply_file("steel_iq", region_set, scrap_active=False)[0]
+    combined = ms.resolve_grey_supply_file(src, region_set, scrap_active=False)
+    fossil = ms.resolve_grey_supply_file(src, region_set, scrap_active=True)
+    assert combined == ms.resolve_grey_supply_file("steel_iq", region_set, scrap_active=False)
     assert combined.endswith("_combined.parquet")
     assert fossil == combined.replace("_combined.parquet", "_fossil_unabated.parquet")
     # Scrap has a single file shared by "steel_iq" and every scenario variant.
     assert ms.resolve_scrap_supply_file(src, region_set) == ms.resolve_scrap_supply_file("steel_iq", region_set)
-    # GSCT: no route-group swap, no scrap equivalent.
-    assert ms.resolve_grey_supply_file("gsct-2021", region_set, scrap_active=True) == ms.resolve_grey_supply_file(
-        "gsct-2021", region_set, scrap_active=False
-    )
     with pytest.raises(ValueError, match="Scrap-EAF has no supply-curve data"):
-        ms.resolve_scrap_supply_file("gsct-2021", region_set)
+        ms.resolve_scrap_supply_file("not-a-source", region_set)
 
 
 def test_sweep_sources_are_registered_in_every_region_set():
@@ -63,20 +62,15 @@ def test_sweep_sources_are_registered_in_every_region_set():
 @pytest.mark.parametrize("region_set", ["REMIND", "ATLAS"])
 def test_total_curve_only_for_single_fossil_green_grey(region_set):
     src = "steel_iq-coking_coal_and_coal_up20"
-    total, _ = ms.resolve_grey_supply_file(src, region_set, total=True)
-    assert total == ms.resolve_grey_supply_file(src, region_set)[0].replace("_combined.parquet", "_total.parquet")
+    total = ms.resolve_grey_supply_file(src, region_set, total=True)
+    assert total == ms.resolve_grey_supply_file(src, region_set).replace("_combined.parquet", "_total.parquet")
     with pytest.raises(ValueError, match="only defined for 2-tech"):
         ms.resolve_grey_supply_file(src, region_set, scrap_active=True, total=True)
-    # GSCT: no route groups, so `total` changes nothing.
-    assert ms.resolve_grey_supply_file("gsct-2021", region_set, total=True) == ms.resolve_grey_supply_file(
-        "gsct-2021", region_set
-    )
 
     assert ms.grey_total_curve_active("single-fossil", "steel_iq", run_green_grey=True)
     assert ms.grey_total_curve_active("single-fossil", None, run_green_grey=True)  # default source
     assert not ms.grey_total_curve_active("single-fossil", "steel_iq", run_green_grey=False)
     assert not ms.grey_total_curve_active("equal", "steel_iq", run_green_grey=True)
-    assert not ms.grey_total_curve_active("single-fossil", "gsct-2021", run_green_grey=True)
     # Goods without supply curves (plastics) never use (or get tagged for) the "total" curve.
     assert ms.grey_total_curve_active("single-fossil", None, run_green_grey=True, good="steel")
     assert not ms.grey_total_curve_active("single-fossil", None, run_green_grey=True, good="plastics")
@@ -92,10 +86,10 @@ def test_fit_variant_route_groups(region_set):
     file; combined-only variants (min-utilisation fits) refuse scrap-active and total runs."""
     for src, routes in ms.STEEL_IQ_FIT_VARIANT_ROUTES.items():
         stem = f"A_11d_steel_iq_supply_curve_selected_fit_{region_set}_"
-        assert ms.resolve_grey_supply_file(src, region_set)[0] == stem + routes["combined"] + ".parquet"
-        assert ms.resolve_grey_supply_file(src, region_set, scrap_active=True)[0] == stem + routes["fossil_unabated"] + ".parquet"
-        assert ms.resolve_grey_supply_file(src, region_set, total=True)[0] == stem + routes["total"] + ".parquet"
-        assert ms.resolve_scrap_supply_file(src, region_set)[0] == stem + routes["scrap_eaf"] + ".parquet"
+        assert ms.resolve_grey_supply_file(src, region_set) == stem + routes["combined"] + ".parquet"
+        assert ms.resolve_grey_supply_file(src, region_set, scrap_active=True) == stem + routes["fossil_unabated"] + ".parquet"
+        assert ms.resolve_grey_supply_file(src, region_set, total=True) == stem + routes["total"] + ".parquet"
+        assert ms.resolve_scrap_supply_file(src, region_set) == stem + routes["scrap_eaf"] + ".parquet"
         with pytest.raises(ValueError, match="only defined for 2-tech"):
             ms.resolve_grey_supply_file(src, region_set, scrap_active=True, total=True)
     for src in set(ms.STEEL_IQ_FIT_VARIANTS) - set(ms.STEEL_IQ_FIT_VARIANT_ROUTES):

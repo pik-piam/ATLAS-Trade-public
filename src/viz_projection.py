@@ -2176,7 +2176,7 @@ def plot_steel_supply_curves_2030(curve_fits, year: int = 2030):
 def plot_elasticity_supply_curves(base_levels, eta, regions=None):
     """Plot the isoelastic supply curve of every region, for a good with no fitted curves.
 
-    Plastics has no equivalent of steel's TRACE/GSCT/Steel-IQ fits, so the model gives
+    Plastics has no equivalent of steel's Steel-IQ fits, so the model gives
     each region a supply_curves.ElasticitySupplyCurve anchored at its own calibrated
     base-year point (see projection.build_plastics_supply_curve_drivers):
 

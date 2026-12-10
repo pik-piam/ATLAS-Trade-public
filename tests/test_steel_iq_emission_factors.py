@@ -37,7 +37,7 @@ def test_route_group_is_shared_by_curve_and_emission_factor():
     for scrap_active in (False, True):
         group = ms.resolve_grey_route_group(scrap_active)
         for source in ("steel_iq", f"steel_iq-{ms.STEEL_IQ_SCENARIOS[0]}"):
-            curve_file, _ = ms.resolve_grey_supply_file(source, "REMIND", scrap_active=scrap_active)
+            curve_file = ms.resolve_grey_supply_file(source, "REMIND", scrap_active=scrap_active)
             assert curve_file.endswith(f"_{group}.parquet")
     assert ms.resolve_grey_route_group(False) == "combined"
     assert ms.resolve_grey_route_group(True) == "fossil_unabated"

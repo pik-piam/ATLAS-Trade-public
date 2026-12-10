@@ -12,7 +12,7 @@ Each SupplyCurve subclass owns:
       exponential's MAX_EXP_ARG clamp)
 
 Registry keys match the `fit_model`/`selected_fit_model` strings already used by the
-upstream data-pipeline repo's curve-fit parquet files (A_9b/A_10a/A_11d), except
+upstream data-pipeline repo's curve-fit parquet files (A_10a/A_11d), except
 "elasticity", which is this repo's own stylised fallback type (not an upstream tag).
 
 Driver-dict schema contract (see core_equation.py / projection.py): a curve is passed

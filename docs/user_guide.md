@@ -156,8 +156,6 @@ Sources for `--grey-supply-source`:
   `STEEL_IQ_SCENARIOS` in `config/model_settings.py`.
 - `steel_iq-mu75`, `-mu85`, `-mu95`, `-recon`, `-mu85r`: earlier separate fit files, kept for
   comparison with older runs.
-- `gsct-2015` ... `gsct-2021`: Transition Zero GSCT fits for one year (no scrap-EAF curve;
-  under ATLAS they cover only 12 regions).
 
 Green steel (RES) always uses the TRACE supply curves (A_10a).
 

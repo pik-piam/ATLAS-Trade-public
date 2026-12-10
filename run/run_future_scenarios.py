@@ -292,7 +292,7 @@ def _get_human_cache_key(run_model, co2price_mode, alpha_green, green_grey_share
 
     Creates filenames like:
         green-grey_cbam_hist_equal_noexpsdy_1000_2050_cal-base_sdom2.5_simp6.0_stech6.0_CO2-MID_steel-iq_REMIND.pkl
-        green-grey_domestic_hist_shares_expsdy100_both_2025-2070_cal-20_sdom2.5_simp6.0_stech6.0_CO2-LOW_gsct-2021_REMIND.pkl
+        green-grey_domestic_hist_shares_expsdy100_both_2025-2070_cal-20_sdom2.5_simp6.0_stech6.0_CO2-LOW_steel-iq-iron-ore-up10_REMIND.pkl
         grn-gry-scrp_cbam_hist_equal_noexpsdy_1000_2050_cal-avg-22_sdom2.5_simp6.0_stech6.0_CO2-MID_steel-iq_ATLAS.pkl
 
     Parameters
@@ -328,7 +328,7 @@ def _get_human_cache_key(run_model, co2price_mode, alpha_green, green_grey_share
         --co2price-bound CLI value (e.g. "LOW", "MID", "HIGH", "MAX") -- which EU ETS
         price trajectory (Bound column) was used. Displayed as "CO2-{bound}".
     grey_supply_source : str, optional
-        --grey-supply-source CLI value (e.g. "gsct-2017", "gsct-2021", "steel_iq") --
+        --grey-supply-source CLI value (e.g. "steel_iq", "steel_iq-iron_ore_up10") --
         which grey/fossil steel supply-curve data source was used (default:
         config.model_settings.GREY_SUPPLY_SOURCE_DEFAULT if not provided). Always
         appended to the cache key -- unlike an early version of this function, a
@@ -1635,12 +1635,8 @@ def main() -> None:
              "e.g. steel_iq-iron_ore_up10 -- see config.model_settings.STEEL_IQ_SCENARIOS), "
              "'steel_iq-mic3_<track>' (baseline_2026 shifted in parallel by MIC3 industry-model "
              "cost changes for EUR, e.g. steel_iq-mic3_policy; intended for --green-grey-share-mode "
-             "single-fossil -- see config.model_settings.MIC3_SCENARIOS), "
-             "or 'gsct-YYYY' for YYYY in 2015-2021 "
-             "(Transition Zero GSCT fit for that year; no scrap-EAF equivalent). "
-             f"Default: '{ms.GREY_SUPPLY_SOURCE_DEFAULT}'. Under --region-set ATLAS, 'gsct-2021' "
-             "only covers 12 non-H12 region codes -- use a Steel-IQ source for full ATLAS "
-             "coverage (27 of 27 regions).",
+             "single-fossil -- see config.model_settings.MIC3_SCENARIOS). "
+             f"Default: '{ms.GREY_SUPPLY_SOURCE_DEFAULT}'.",
         metavar="SOURCE",
     )
     parser.add_argument(
@@ -1904,11 +1900,8 @@ def main() -> None:
     # --- Load drivers ---
     needs_scrap = run_green_grey_scrap
     if args.grey_supply_source is None and ms.good_has_supply_curves(args.good):
-        # Scrap-EAF has no GSCT equivalent, so a scrap-including run needs a Steel-IQ source
-        # -- auto-select 'steel_iq' rather than defaulting to GREY_SUPPLY_SOURCE_DEFAULT
-        # and failing, should that ever be a GSCT source again. An explicit
-        # --grey-supply-source always wins.
-        args.grey_supply_source = "steel_iq" if needs_scrap else ms.GREY_SUPPLY_SOURCE_DEFAULT
+        # An explicit --grey-supply-source always wins.
+        args.grey_supply_source = ms.GREY_SUPPLY_SOURCE_DEFAULT
         print(f"--grey-supply-source not given; defaulting to '{args.grey_supply_source}'.")
     # For a good with no fitted supply cost curves (supply is isoelastic from the
     # calibrated base point) the flag deliberately stays None: load_raw_future_inputs

@@ -194,7 +194,7 @@ def resolve_exogenous_qdc(driver_qdc: pd.DataFrame | None, year: int, regions: l
 # Per-source column spellings for the plain linear fit, mapped to LinearSupplyCurve's
 # canonical field names -- keeps src/supply_curves.py decoupled from upstream schema.
 _LINEAR_COLUMN_ALIASES = {
-    "linear_intercept_eur_per_t": "_intercept",       # A_9b / A_11b (grey)
+    "linear_intercept_eur_per_t": "_intercept",       # A_11b / A_11d (grey)
     "linear_slope_eur_per_t_per_Mt": "_slope",
     "curve_intercept_EUR_p_t": "_intercept",           # A_10a ("ols")
     "curve_slope_EUR_p_t_per_Mt": "_slope",
@@ -332,31 +332,26 @@ def build_hbi_exp_supply_curve_driver(
 
 
 def _load_grey_exp_supply_fits(
-    fpath: Path, year: int | None = None, region_col: str = "remind_region",
+    fpath: Path, region_col: str = "remind_region",
     scenario: str = ms.STEEL_IQ_BASELINE_SCENARIO,
 ) -> pd.DataFrame:
     """Load grey steel supply-curve fits from parquet file (all registry-supported
     functional forms, not just exponential -- see src/supply_curves.py).
 
-    If `year` is given, filters to that exact fit year -- required for multi-year
-    source files where the caller wants a single fixed year (e.g. the GSCT fit, which
-    carries one row per (year, region) for 2015-2021, selected via --grey-supply-source
-    gsct-YYYY); omit (None) to keep all fit years, e.g. for the steel_iq source, whose
-    year-matching happens downstream in build_grey_exp_supply_curve_driver instead
-    (mirroring the HBI/green side's nearest_fit_year matching).
+    All fit years are kept; year-matching happens downstream in
+    build_grey_exp_supply_curve_driver (mirroring the HBI/green side's nearest_fit_year
+    matching).
 
-    `region_col` is "remind_region" for the REMIND A_9b/A_11d files, "ATLAS_CODE"
-    for their ATLAS siblings.
+    `region_col` is "remind_region" for the REMIND A_11d files, "ATLAS_CODE" for their
+    ATLAS siblings.
 
     `scenario`: which A_11d scenario track to keep (its "scenario" column), default the
-    baseline. Ignored for files with no "scenario" column (the GSCT source). Unknown
+    baseline. Ignored for files with no "scenario" column. Unknown
     names raise rather than silently yielding an empty frame; the scenarios selectable
     from the CLI are config.model_settings.STEEL_IQ_SCENARIOS.
     """
     raw = pd.read_parquet(fpath)
     mask = pd.Series(True, index=raw.index)
-    if year is not None and "year" in raw.columns:
-        mask &= (raw["year"] == year)
     if "mode" in raw.columns:
         # The older A_11b steel_iq source carried one row per region *per sensitivity
         # variant* (e.g. "steel-iq_default", "steel-iq_iron_ore_up10", ...) tagged via a
@@ -375,8 +370,6 @@ def _load_grey_exp_supply_fits(
             raise ValueError(f"No scenario '{scenario}' in {fpath} (available: {available})")
         mask &= (raw["scenario"] == scenario)
     df = raw.loc[mask].copy()
-    if year is not None and df.empty:
-        raise ValueError(f"No fit rows found for year={year} in {fpath}")
 
     if "selected_fit_model" in df.columns and "fit_model" not in df.columns:
         # A_11d spells its winning fit as e.g. "power_free"/"power_anchored"/"ols_free"/
@@ -472,9 +465,8 @@ def build_grey_exp_supply_curve_driver(
 
     `year`: as in build_hbi_exp_supply_curve_driver, matches each projection year to
     the nearest available fit year when curve_fits carries more than one (e.g. the
-    steel_iq source's 2030/2035/2040/2045/2050 track). A no-op for single-year sources
-    (e.g. a GSCT year already selected at load time), where curve_fits has no "year"
-    column left to match against.
+    steel_iq source's 2030/2035/2040/2045/2050 track). A no-op when curve_fits has no
+    "year" column.
     """
     if year is not None and "year" in curve_fits.columns and not curve_fits.empty:
         use_year = nearest_fit_year(curve_fits["year"].unique().tolist(), year)
@@ -573,7 +565,7 @@ def build_plastics_supply_curve_drivers(
 ) -> dict:
     """Per-technology supply drivers for a good with no fitted supply cost curves.
 
-    Plastics has no equivalent of steel's TRACE/GSCT/Steel-IQ curve fits, so every
+    Plastics has no equivalent of steel's Steel-IQ curve fits, so every
     (tech, region) gets a stylised ElasticitySupplyCurve anchored at that region's own
     calibrated base-year point: qsc = QSC0 * ((price - carbon_price) / PD0) ** eta.
     This is the same construction the steel path already uses as a per-region fallback
@@ -654,9 +646,10 @@ def load_raw_future_inputs(
     "steel_iq") exactly as today, and the two new FutureRawInputs fields stay None.
     When True, also loads the "fossil_unabated" route-group grey curves (into
     `grey_exp_curve_fits_3tech`) and scrap-EAF's own curves (into
-    `scrap_exp_curve_fits`) -- required for a 3-tech (green-grey-scrap) run. Raises whatever config.model_settings.resolve_scrap_supply_file
-    raises (a KeyError) if `grey_supply_source` has no scrap-EAF equivalent (e.g. any
-    "gsct-YYYY" source -- only "steel_iq" carries scrap-EAF fits).
+    `scrap_exp_curve_fits`) -- required for a 3-tech (green-grey-scrap) run. Raises whatever
+    config.model_settings.resolve_grey_supply_file / resolve_scrap_supply_file raise (a
+    ValueError) if `grey_supply_source` has no fossil_unabated / scrap-EAF curve (the
+    combined-only fit variants).
 
     `good` defaults to `config.model_settings.GOOD` ("steel"). For a good with no fitted
     supply cost curves and no REMIND technology-share data (plastics), the three
@@ -680,7 +673,7 @@ def load_raw_future_inputs(
     hbi_exp_supply_file = ms.model_input_path(ms.region_set_file("HBI_EXP_SUPPLY", rs))
     hbi_exclude = ms.ATLAS_HBI_EXCLUDE if rs == "ATLAS" else None
 
-    grey_supply_filename, grey_supply_year = ms.resolve_grey_supply_file(
+    grey_supply_filename = ms.resolve_grey_supply_file(
         grey_supply_source, rs, scrap_active=False, total=grey_total_curve
     )
     if grey_total_curve:
@@ -693,14 +686,14 @@ def load_raw_future_inputs(
     grey_exp_curve_fits_3tech = None
     scrap_exp_curve_fits = None
     if include_scrap:
-        grey_3tech_filename, grey_3tech_year = ms.resolve_grey_supply_file(grey_supply_source, rs, scrap_active=True)
+        grey_3tech_filename = ms.resolve_grey_supply_file(grey_supply_source, rs, scrap_active=True)
         grey_exp_curve_fits_3tech = _load_grey_exp_supply_fits(
-            ms.model_input_path(grey_3tech_filename), year=grey_3tech_year,
+            ms.model_input_path(grey_3tech_filename),
             region_col=ms.GREY_SUPPLY_REGION_COL[rs], scenario=grey_scenario,
         )
-        scrap_filename, scrap_year = ms.resolve_scrap_supply_file(grey_supply_source, rs)
+        scrap_filename = ms.resolve_scrap_supply_file(grey_supply_source, rs)
         scrap_exp_curve_fits = _load_grey_exp_supply_fits(
-            ms.model_input_path(scrap_filename), year=scrap_year,
+            ms.model_input_path(scrap_filename),
             region_col=ms.GREY_SUPPLY_REGION_COL[rs], scenario=grey_scenario,
         )
 
@@ -726,7 +719,7 @@ def load_raw_future_inputs(
             hbi_exp_supply_file, region_col=ms.region_set_column("HBI_EXP_SUPPLY", rs), exclude=hbi_exclude
         ),
         grey_exp_curve_fits=_load_grey_exp_supply_fits(
-            grey_supply_file, year=grey_supply_year, region_col=ms.GREY_SUPPLY_REGION_COL[rs],
+            grey_supply_file, region_col=ms.GREY_SUPPLY_REGION_COL[rs],
             scenario=grey_scenario,
         ),
         grey_exp_curve_fits_3tech=grey_exp_curve_fits_3tech,

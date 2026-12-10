@@ -629,15 +629,11 @@ def region_set_column(dataset: str, region_set: str | None = None) -> str:
 ATLAS_HBI_EXCLUDE: set[tuple[str, int]] = set()
 
 # Selectable grey-supply-curve data sources (--grey-supply-source in run_future_scenarios.py).
-# Each value is (filename, year_to_select_or_None):
-#   - "gsct-YYYY" (2015-2021): Transition Zero GSCT fit for that year, from the multi-year
-#     GSCT_MULTI_YEAR_FILE (filtered to year=YYYY at load time). Fossil/grey only -- no
-#     scrap-EAF equivalent exists in the GSCT data.
+# Each value is the A_11d Steel-IQ fit filename:
 #   - "steel_iq": Steel-IQ fit, one pre-selected fit per region/year (mostly power, some
 #     exp/ols -- see src/supply_curves.py registry note). Multi-year (2030/2035/2040/2045/
-#     2050, "baseline_2026" scenario track): None here means "don't filter at load time";
-#     build_grey_exp_supply_curve_driver picks the nearest fit year per projection year,
-#     same as the HBI/green side.
+#     2050, "baseline_2026" scenario track): build_grey_exp_supply_curve_driver picks the
+#     nearest fit year per projection year, same as the HBI/green side.
 #
 #     The route group this resolves to depends on whether scrap is modeled as its own
 #     technology for this solve -- see resolve_grey_supply_file() below:
@@ -651,18 +647,13 @@ ATLAS_HBI_EXCLUDE: set[tuple[str, int]] = set()
 #     of the input-cost sensitivity scenarios the A_11d files carry alongside the baseline
 #     (iron-ore and/or coking-coal price shocks; see STEEL_IQ_SCENARIOS_* below) instead of the
 #     "baseline_2026" track. These are the grey-supply-curve sensitivity dimension swept by the
-#     --mode sensitivity reports (GREY_SUPPLY_SWEEP_SOURCES). Unlike "gsct-YYYY", they exist
-#     for every route group, so they also work for scrap-including runs.
+#     --mode sensitivity reports (GREY_SUPPLY_SWEEP_SOURCES). They exist for every route
+#     group, so they also work for scrap-including runs.
 # NOTE: the default is "steel_iq" (full ATLAS coverage, 27 of 27 regions, including CAM --
-# the one previously-documented gap in the older A_11b steel_iq source). "gsct-YYYY" sources
-# remain selectable via --grey-supply-source, but under REGION_SET="ATLAS" they only cover 12
-# non-H12 region codes -- a real, pre-existing data gap, not something this default choice
-# fixes. Scrap's own "steel_iq" source (SCRAP_SUPPLY_SOURCES below) covers 26 of 27 ATLAS
-# regions; the missing region falls back to the elasticity-based stylized supply curve (see
-# src/supply_curves.py's ElasticitySupplyCurve and its use for HBI/green region gaps).
-GSCT_MULTI_YEAR_FILE ="A_9b_gsct_supply_curve_params_REMIND.parquet"
-GSCT_MULTI_YEAR_FILE_ATLAS = "A_9b_gsct_supply_curve_params_ATLAS.parquet"
-GSCT_YEARS = list(range(2015, 2022))  # 2015..2021 inclusive, matches data available today
+# the one previously-documented gap in the older A_11b steel_iq source). Scrap's own
+# "steel_iq" source (SCRAP_SUPPLY_SOURCES below) covers 26 of 27 ATLAS regions; the missing
+# region falls back to the elasticity-based stylized supply curve (see src/supply_curves.py's
+# ElasticitySupplyCurve and its use for HBI/green region gaps).
 
 # Steel-IQ scenario tracks in the A_11d selected-fit files (identical scenario names in every
 # route group -- combined / fossil_unabated / scrap_eaf -- and in both region sets).
@@ -713,9 +704,9 @@ def steel_iq_co2_scenario(scenario: str) -> str:
     return scenario
 
 
-def _steel_iq_scenario_sources(filename: str) -> dict[str, tuple[str, int | None]]:
+def _steel_iq_scenario_sources(filename: str) -> dict[str, str]:
     return {
-        f"{STEEL_IQ_SOURCE_PREFIX}{s}": (filename, None)
+        f"{STEEL_IQ_SOURCE_PREFIX}{s}": filename
         for s in STEEL_IQ_SCENARIOS + MIC3_SCENARIOS
     }
 
@@ -758,24 +749,22 @@ def steel_iq_variant_file(source: str, region_set: str, group: str) -> str:
     return f"A_11d_steel_iq_supply_curve_selected_fit_{region_set}_{suffix}.parquet"
 
 
-def _steel_iq_variant_sources(region_set: str) -> dict[str, tuple[str, int | None]]:
-    return {name: (f"A_11d_steel_iq_supply_curve_selected_fit_{region_set}_{suffix}.parquet", None)
+def _steel_iq_variant_sources(region_set: str) -> dict[str, str]:
+    return {name: f"A_11d_steel_iq_supply_curve_selected_fit_{region_set}_{suffix}.parquet"
             for name, (suffix, _, _) in STEEL_IQ_FIT_VARIANTS.items()}
 
 
-GREY_SUPPLY_SOURCES: dict[str, tuple[str, int | None]] = {
-    **{f"gsct-{y}": (GSCT_MULTI_YEAR_FILE, y) for y in GSCT_YEARS},
-    "steel_iq": ("A_11d_steel_iq_supply_curve_selected_fit_REMIND_combined.parquet", None),
+GREY_SUPPLY_SOURCES: dict[str, str] = {
+    "steel_iq": "A_11d_steel_iq_supply_curve_selected_fit_REMIND_combined.parquet",
     **_steel_iq_scenario_sources("A_11d_steel_iq_supply_curve_selected_fit_REMIND_combined.parquet"),
     **_steel_iq_variant_sources("REMIND"),
 }
-GREY_SUPPLY_SOURCES_ATLAS: dict[str, tuple[str, int | None]] = {
-    **{f"gsct-{y}": (GSCT_MULTI_YEAR_FILE_ATLAS, y) for y in GSCT_YEARS},
-    "steel_iq": ("A_11d_steel_iq_supply_curve_selected_fit_ATLAS_combined.parquet", None),
+GREY_SUPPLY_SOURCES_ATLAS: dict[str, str] = {
+    "steel_iq": "A_11d_steel_iq_supply_curve_selected_fit_ATLAS_combined.parquet",
     **_steel_iq_scenario_sources("A_11d_steel_iq_supply_curve_selected_fit_ATLAS_combined.parquet"),
     **_steel_iq_variant_sources("ATLAS"),
 }
-GREY_SUPPLY_SOURCES_BY_REGION_SET: dict[str, dict[str, tuple[str, int | None]]] = {
+GREY_SUPPLY_SOURCES_BY_REGION_SET: dict[str, dict[str, str]] = {
     "REMIND": GREY_SUPPLY_SOURCES,
     "ATLAS": GREY_SUPPLY_SOURCES_ATLAS,
 }
@@ -788,22 +777,21 @@ GREY_SUPPLY_SOURCE_DEFAULT = "steel_iq"
 # cached run per sweep configuration, so this is all 17 STEEL_IQ_PRICE_SHOCK_SCENARIOS, i.e.
 # 17 extra runs per sweep configuration (the min-utilisation tracks are a curve-construction
 # choice, not an input-cost shock, so they are not swept). Replace with an explicit subset
-# (e.g. the iron_ore_up* / coking_coal_and_coal_up* ladders only) to sweep fewer; append
-# "gsct-YYYY" sources to include those.
+# (e.g. the iron_ore_up* / coking_coal_and_coal_up* ladders only) to sweep fewer.
 GREY_SUPPLY_SWEEP_SOURCES: tuple[str, ...] = tuple(
     f"{STEEL_IQ_SOURCE_PREFIX}{s}" for s in STEEL_IQ_PRICE_SHOCK_SCENARIOS
 )
 
 # Scrap-EAF's own supply-curve source, mirroring GREY_SUPPLY_SOURCES' "steel_iq" entry --
-# only "steel_iq"/A_11 has scrap-EAF fits (no GSCT equivalent). Only used when scrap is
+# all Steel-IQ sources share one scrap-EAF file per region set. Only used when scrap is
 # modeled as its own technology.
-SCRAP_SUPPLY_SOURCES: dict[str, tuple[str, int | None]] = {
-    "steel_iq": ("A_11d_steel_iq_supply_curve_selected_fit_REMIND_scrap_eaf.parquet", None),
+SCRAP_SUPPLY_SOURCES: dict[str, str] = {
+    "steel_iq": "A_11d_steel_iq_supply_curve_selected_fit_REMIND_scrap_eaf.parquet",
 }
-SCRAP_SUPPLY_SOURCES_ATLAS: dict[str, tuple[str, int | None]] = {
-    "steel_iq": ("A_11d_steel_iq_supply_curve_selected_fit_ATLAS_scrap_eaf.parquet", None),
+SCRAP_SUPPLY_SOURCES_ATLAS: dict[str, str] = {
+    "steel_iq": "A_11d_steel_iq_supply_curve_selected_fit_ATLAS_scrap_eaf.parquet",
 }
-SCRAP_SUPPLY_SOURCES_BY_REGION_SET: dict[str, dict[str, tuple[str, int | None]]] = {
+SCRAP_SUPPLY_SOURCES_BY_REGION_SET: dict[str, dict[str, str]] = {
     "REMIND": SCRAP_SUPPLY_SOURCES,
     "ATLAS": SCRAP_SUPPLY_SOURCES_ATLAS,
 }
@@ -818,7 +806,6 @@ def resolve_grey_supply_scenario(source: str) -> str:
     """Steel-IQ scenario track (the A_11d "scenario" column) a --grey-supply-source selects.
 
     "steel_iq-<scenario>" -> "<scenario>"; plain "steel_iq" -> STEEL_IQ_BASELINE_SCENARIO.
-    "gsct-YYYY" files carry no scenario dimension, so the value is moot for them.
     STEEL_IQ_FIT_VARIANTS sources -> their file's own track.
     """
     if source in STEEL_IQ_FIT_VARIANTS:
@@ -878,60 +865,56 @@ def grey_total_curve_active(green_grey_share_mode: str | None, grey_supply_sourc
 
 
 def resolve_grey_supply_file(source: str, region_set: str | None = None, scrap_active: bool = False,
-                             total: bool = False) -> tuple[str, int | None]:
-    """Resolve a --grey-supply-source name to (filename, year_or_None) for fossil/grey.
+                             total: bool = False) -> str:
+    """Resolve a --grey-supply-source name to its A_11d filename for fossil/grey.
 
     Identical to a plain GREY_SUPPLY_SOURCES_BY_REGION_SET lookup, except for the
     Steel-IQ sources ("steel_iq" and "steel_iq-<scenario>") when scrap is being modeled
     as its own technology (`scrap_active=True`): the filename's route group is swapped
     from "combined" to "fossil_unabated" so scrap's cost isn't double-counted (see the
-    GREY_SUPPLY_SOURCES comment above). "gsct-YYYY" sources have no route-group
-    distinction and are returned unchanged. Which scenario track to read from the file
+    GREY_SUPPLY_SOURCES comment above). Which scenario track to read from the file
     is a separate question -- see resolve_grey_supply_scenario().
 
     `total=True` (2-tech only, see grey_total_curve_active) swaps "combined" for the
     "total" route group instead -- same plants, stretched to REMIND's whole production.
     """
-    filename, year = GREY_SUPPLY_SOURCES_BY_REGION_SET[region_set or REGION_SET][source]
+    filename = GREY_SUPPLY_SOURCES_BY_REGION_SET[region_set or REGION_SET][source]
     if source in STEEL_IQ_FIT_VARIANT_ROUTES:
         if total and scrap_active:
             raise ValueError("The 'total' grey curve is only defined for 2-tech runs (no scrap technology).")
         group = GREY_TOTAL_ROUTE_GROUP if total else resolve_grey_route_group(scrap_active)
-        return steel_iq_variant_file(source, region_set or REGION_SET, group), year
+        return steel_iq_variant_file(source, region_set or REGION_SET, group)
     if source in STEEL_IQ_FIT_VARIANTS:
         if total or scrap_active:
             raise ValueError(f"--grey-supply-source {source} only has a 'combined' curve: 2-tech runs "
                              "(no scrap technology, no single-fossil 'total' curve).")
-        return filename, year
+        return filename
     if is_steel_iq_source(source):
         if total and scrap_active:
             raise ValueError("The 'total' grey curve is only defined for 2-tech runs (no scrap technology).")
         group = GREY_TOTAL_ROUTE_GROUP if total else resolve_grey_route_group(scrap_active)
         filename = filename.replace("_combined.parquet", f"_{group}.parquet")
-    return filename, year
+    return filename
 
 
-def resolve_scrap_supply_file(source: str, region_set: str | None = None) -> tuple[str, int | None]:
-    """Resolve a --grey-supply-source name to (filename, year_or_None) for scrap-EAF.
+def resolve_scrap_supply_file(source: str, region_set: str | None = None) -> str:
+    """Resolve a --grey-supply-source name to its A_11d filename for scrap-EAF.
 
-    Mirrors resolve_grey_supply_file(); only the Steel-IQ sources ("steel_iq" and
-    "steel_iq-<scenario>", which share one scrap file -- the scenario is picked at load
-    time via resolve_grey_supply_scenario()) are available for scrap (no GSCT
-    equivalent -- GREY_SUPPLY_SOURCE_DEFAULT is "steel_iq", so this is the common case
-    when scrap is requested without an explicit --grey-supply-source). Raises a clear,
-    actionable ValueError rather than a bare KeyError for any other source.
+    Mirrors resolve_grey_supply_file(): the Steel-IQ sources ("steel_iq" and
+    "steel_iq-<scenario>") share one scrap file -- the scenario is picked at load time via
+    resolve_grey_supply_scenario(). Raises a clear, actionable ValueError rather than a
+    bare KeyError for any other source.
     """
     if source in STEEL_IQ_FIT_VARIANT_ROUTES:
-        return steel_iq_variant_file(source, region_set or REGION_SET, "scrap_eaf"), None
+        return steel_iq_variant_file(source, region_set or REGION_SET, "scrap_eaf")
     sources = SCRAP_SUPPLY_SOURCES_BY_REGION_SET[region_set or REGION_SET]
     key = "steel_iq" if is_steel_iq_source(source) else source
     if key not in sources:
         raise ValueError(
             f"Scrap-EAF has no supply-curve data for --grey-supply-source '{source}' "
-            "(only 'steel_iq' and its 'steel_iq-<scenario>' variants are available -- there "
-            "is no GSCT equivalent for scrap-EAF). Pass --grey-supply-source steel_iq (or a "
-            "steel_iq-<scenario>) when requesting scrap as an active technology "
-            "(--run-model green-grey-scrap)."
+            "(only 'steel_iq' and its 'steel_iq-<scenario>' variants are available). Pass "
+            "--grey-supply-source steel_iq (or a steel_iq-<scenario>) when requesting scrap "
+            "as an active technology (--run-model green-grey-scrap)."
         )
     return sources[key]
 
@@ -971,7 +954,7 @@ HBI_CURVE_REGION_MAP      = {"CHN": "CHA"}     # Map REMIND region → internal 
 # NOTE: HBI supply-curve fits are only available for a handful of fit years (e.g. 2030/2035/2050).
 # Each projection year is matched to its nearest available fit year at build time
 # (see projection.nearest_fit_year / build_hbi_exp_supply_curve_driver) rather than a fixed anchor.
-HBI_CURVE_COST_TO_MODEL_PRICE = 1.0            # No-op: A_9b/A_10a/A_11b curve fits are already EUR, matching model prices
+HBI_CURVE_COST_TO_MODEL_PRICE = 1.0            # No-op: A_10a/A_11d curve fits are already EUR, matching model prices
 REMIND_DEMAND_REGION_MAP  = {"World": None}    # Drop aggregate rows after replacement
 
 # Cache keys for storing intermediate dataframes in the model cache.

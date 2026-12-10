@@ -842,7 +842,7 @@ Both remind-mfa inputs exist only at REMIND-H12 resolution, so plastics runs req
 
 ### Supply representation: isoelastic, no cost curves
 
-Plastics has no equivalent of steel's fitted supply cost curves (TRACE/GSCT/Steel-IQ). Instead,
+Plastics has no equivalent of steel's fitted Steel-IQ supply cost curves. Instead,
 every (technology, region) pair gets a `supply_curves.ElasticitySupplyCurve` anchored at that
 region's own calibrated base-year point:
 
