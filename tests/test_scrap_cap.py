@@ -33,7 +33,7 @@ def _scrap_drivers(cap_mt=None):
 
 def _solve(cap_mt=None, nest_drivers=None):
     drivers = nest_drivers if nest_drivers is not None else _scrap_drivers(cap_mt)
-    res = solve_trade_model(2035, REGIONS, _params(), drivers, dict(ELAS), variant="no_cet", verbose=False)
+    res = solve_trade_model(2035, REGIONS, _params(), drivers, dict(ELAS), verbose=False)
     assert _status_ok(res["status"]), res["status"]
     return res
 
@@ -89,11 +89,11 @@ def test_cap_without_scrap_tech_raises():
     drivers = _drivers("ces")
     drivers["scrap_cap_Mt"] = 10.0
     with pytest.raises(ValueError):
-        solve_trade_model(2035, REGIONS, _params(), drivers, dict(ELAS), variant="no_cet", verbose=False)
+        solve_trade_model(2035, REGIONS, _params(), drivers, dict(ELAS), verbose=False)
 
 
 def test_cap_on_legacy_path_raises():
     drivers = _drivers("none")
     drivers["scrap_cap_Mt"] = 10.0
     with pytest.raises(ValueError):
-        solve_trade_model(2035, REGIONS, _params(), drivers, dict(ELAS), variant="no_cet", verbose=False)
+        solve_trade_model(2035, REGIONS, _params(), drivers, dict(ELAS), verbose=False)

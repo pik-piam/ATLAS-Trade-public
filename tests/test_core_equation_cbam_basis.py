@@ -30,7 +30,7 @@ def _solve(basis, **overrides):
     if basis is not None:
         drivers["cbam_basis"] = basis
     drivers.update(overrides)
-    res = solve_trade_model(2035, REGIONS, _params(), drivers, dict(ELAS), variant="no_cet", verbose=False)
+    res = solve_trade_model(2035, REGIONS, _params(), drivers, dict(ELAS), verbose=False)
     assert _status_ok(res["status"]), res["status"]
     return res
 
@@ -137,118 +137,9 @@ def test_production_mix_matches_realised_production():
 
 @pytest.mark.parametrize("basis", ["import_mix", "production_mix"])
 def test_zero_gap_charges_nothing(basis):
-    no_policy = solve_trade_model(2035, REGIONS, _params(), _drivers("ces"), dict(ELAS), variant="no_cet", verbose=False)
+    no_policy = solve_trade_model(2035, REGIONS, _params(), _drivers("ces"), dict(ELAS), verbose=False)
     zero = _solve(basis, carbon_price={r: 0.0 for r in REGIONS})
     for table, keys, col in [("q_ij_e", ["e", "i", "j"], "quantity_e"), ("psc_e", ["e", "region"], "price_supply_e")]:
         a, b = _values(no_policy, table, keys, col), _values(zero, table, keys, col)
         assert ((b - a).abs() / (a.abs() + 1.0)).max() < 1e-9, table
     assert zero["money_flows"][["cbam_revenue", "rebate_cost"]].abs().to_numpy().max() == 0.0
-
-
-# --- tech / import-average blend (drivers["cbam_import_weight"]) ---------------------------
-
-def test_import_weight_validation():
-    from policy import cbam_import_weight_from_drivers
-    assert cbam_import_weight_from_drivers({}) == 0.0
-    assert cbam_import_weight_from_drivers({"cbam_import_weight": 0.3}) == 0.3
-    with pytest.raises(ValueError):
-        cbam_import_weight_from_drivers({"cbam_import_weight": 1.5})
-    with pytest.raises(ValueError):
-        cbam_import_weight_from_drivers({"cbam_import_weight": 0.3, "cbam_basis": "production_mix"})
-
-
-@pytest.mark.parametrize("weight,reference", [(0.0, "tech"), (1.0, "import_mix")])
-def test_import_weight_endpoints_reproduce_the_pure_bases(weight, reference):
-    """w = 0 is the per-tech CBAM, w = 1 the import-average one."""
-    blend, ref = _solve("tech", cbam_import_weight=weight), _solve(reference)
-    for table, keys, col in [("q_ij_e", ["e", "i", "j"], "quantity_e"), ("psc_e", ["e", "region"], "price_supply_e"),
-                             ("pdc", ["i"], "price_comp")]:
-        a, b = _values(ref, table, keys, col), _values(blend, table, keys, col)
-        assert ((b - a).abs() / (a.abs() + 1.0)).max() < 1e-6, table
-
-
-def test_import_weight_blends_the_charge_per_tonne():
-    """Every tonne of tech e from i to j pays gap * [(1 - w) * ef_e,i + w * ef_imp,ij], the
-    rebate blended alike, with ef_imp the realised mix of i's shipments to j."""
-    w = 0.3
-    res = _solve("tech", cbam_import_weight=w)
-    assert res["carbon_policy"]["cbam_import_weight"] == w
-    ef_imp = res["carbon_policy"]["cbam_ef_avg"]
-    flows = res["q_ij_e"]
-    pij = res["p_ij_e"].set_index(["e", "i", "j"])
-    for o in ("BBB", "CCC"):
-        pair = flows[(flows["i"] == o) & (flows["j"] == "AAA")]
-        realised = sum(_ef(t, o) * q for t, q in zip(pair["e"], pair["quantity_e"])) / pair["quantity_e"].sum()
-        assert ef_imp[(o, "AAA")] == pytest.approx(realised, rel=1e-6)
-        for t in ("fossil", "RES"):
-            expected = CO2_PRICE["AAA"] * ((1 - w) * _ef(t, o) + w * ef_imp[(o, "AAA")])
-            assert pij.at[(t, o, "AAA"), "p_cbam"] == pytest.approx(expected, rel=1e-9)
-    for d in ("BBB", "CCC"):
-        for t in ("fossil", "RES"):
-            expected = CO2_PRICE["AAA"] * ((1 - w) * _ef(t, "AAA") + w * ef_imp[("AAA", d)])
-            assert pij.at[(t, "AAA", d), "p_rebate"] == pytest.approx(expected, rel=1e-9)
-
-
-def test_rebate_weight_defaults_to_the_cbam_weight():
-    from policy import cbam_rebate_import_weight_from_drivers
-    assert cbam_rebate_import_weight_from_drivers({"cbam_import_weight": 0.4}) == 0.4
-    assert cbam_rebate_import_weight_from_drivers({"cbam_import_weight": 0.4, "cbam_rebate_import_weight": None}) == 0.4
-    assert cbam_rebate_import_weight_from_drivers({"cbam_import_weight": 0.4, "cbam_rebate_import_weight": 0.0}) == 0.0
-    with pytest.raises(ValueError):
-        cbam_rebate_import_weight_from_drivers({"cbam_rebate_import_weight": 0.5, "cbam_basis": "import_mix"})
-
-
-def test_independent_cbam_and_rebate_weights():
-    """CBAM per tech (w = 0) but rebate on the import average (w_r = 1): imports into AAA pay
-    the per-tech CBAM (RES exempt), AAA's exports draw the averaged rebate for every tech."""
-    res = _solve("tech", cbam_import_weight=0.0, cbam_rebate_import_weight=1.0)
-    ef_imp = res["carbon_policy"]["cbam_ef_avg"]
-    pij = res["p_ij_e"].set_index(["e", "i", "j"])
-    for o in ("BBB", "CCC"):
-        assert pij.at[("RES", o, "AAA"), "p_cbam"] == 0.0
-        assert pij.at[("fossil", o, "AAA"), "p_cbam"] == pytest.approx(CO2_PRICE["AAA"] * EF_FOSSIL[o], rel=1e-9)
-    flows = res["q_ij_e"]
-    for d in ("BBB", "CCC"):
-        pair = flows[(flows["i"] == "AAA") & (flows["j"] == d)]
-        realised = sum(_ef(t, "AAA") * q for t, q in zip(pair["e"], pair["quantity_e"])) / pair["quantity_e"].sum()
-        assert ef_imp[("AAA", d)] == pytest.approx(realised, rel=1e-6)
-        for t in ("fossil", "RES"):
-            assert pij.at[(t, "AAA", d), "p_rebate"] == pytest.approx(CO2_PRICE["AAA"] * ef_imp[("AAA", d)], rel=1e-9)
-
-
-# --- blend with the production average (drivers["cbam_blend_basis"] = "production_mix") ----
-
-def test_blend_basis_validation():
-    from policy import cbam_blend_basis_from_drivers
-    assert cbam_blend_basis_from_drivers({}) == "import_mix"
-    assert cbam_blend_basis_from_drivers({"cbam_blend_basis": "production_mix"}) == "production_mix"
-    with pytest.raises(ValueError):
-        cbam_blend_basis_from_drivers({"cbam_blend_basis": "tech"})
-
-
-def test_production_blend_weight_one_reproduces_production_mix():
-    blend = _solve("tech", cbam_import_weight=1.0, cbam_blend_basis="production_mix")
-    ref = _solve("production_mix")
-    for table, keys, col in [("q_ij_e", ["e", "i", "j"], "quantity_e"), ("psc_e", ["e", "region"], "price_supply_e")]:
-        a, b = _values(ref, table, keys, col), _values(blend, table, keys, col)
-        assert ((b - a).abs() / (a.abs() + 1.0)).max() < 1e-6, table
-
-
-def test_production_blend_charge_per_tonne():
-    w, w_r = 0.3, 0.6
-    res = _solve("tech", cbam_import_weight=w, cbam_rebate_import_weight=w_r, cbam_blend_basis="production_mix")
-    ef_prod = res["carbon_policy"]["cbam_ef_avg"]
-    prod = res["qsc_e"]
-    for reg in REGIONS:
-        rows = prod[prod["region"] == reg]
-        realised = sum(_ef(t, reg) * q for t, q in zip(rows["e"], rows["production_e"])) / rows["production_e"].sum()
-        assert ef_prod[reg] == pytest.approx(realised, rel=1e-6), reg
-    pij = res["p_ij_e"].set_index(["e", "i", "j"])
-    for o in ("BBB", "CCC"):
-        for t in ("fossil", "RES"):
-            expected = CO2_PRICE["AAA"] * ((1 - w) * _ef(t, o) + w * ef_prod[o])
-            assert pij.at[(t, o, "AAA"), "p_cbam"] == pytest.approx(expected, rel=1e-9)
-    for d in ("BBB", "CCC"):
-        for t in ("fossil", "RES"):
-            expected = CO2_PRICE["AAA"] * ((1 - w_r) * _ef(t, "AAA") + w_r * ef_prod["AAA"])
-            assert pij.at[(t, "AAA", d), "p_rebate"] == pytest.approx(expected, rel=1e-9)

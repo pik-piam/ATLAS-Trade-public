@@ -53,13 +53,13 @@ def test_calibration_year_is_reproduced(region_set, year):
         include_tariffs_in_tc=ms.INCLUDE_TARIFFS_IN_TC,
     )
     elas = ms.ELAS_VALIDATION.copy()
-    params = calibrate_model_params(year, data, elas, variant="no_cet")
+    params = calibrate_model_params(year, data, elas)
     regions = data["regions"]
     prod = data["production"][data["production"]["t"] == year].set_index("i")
     received_t = (prod["domestic_qty"] + prod["total_import_qty"]).to_dict()
 
     drivers = {"green_grey_nest": "none", "exog_qdc": received_t, "carbon_tax_enabled": False}
-    res = solve_trade_model(year, regions, params, drivers, elas, variant="no_cet", verbose=False)
+    res = solve_trade_model(year, regions, params, drivers, elas, verbose=False)
     assert getattr(res["status"], "name", str(res["status"])) in OK_STATUS, res["status"]
 
     obs = data["trade"][data["trade"]["t"] == year].groupby(["i", "j"])["weight"].sum()
@@ -83,7 +83,7 @@ def _single_tech_case(tech, zero_share_curve_type):
         include_tariffs_in_tc=ms.INCLUDE_TARIFFS_IN_TC,
     )
     elas = ms.ELAS_VALIDATION.copy()
-    params = calibrate_model_params(year, data, elas, variant="no_cet")
+    params = calibrate_model_params(year, data, elas)
     base_levels = params[2]
     regions = data["regions"]
     prod = data["production"][data["production"]["t"] == year].set_index("i")
@@ -107,7 +107,7 @@ def _single_tech_case(tech, zero_share_curve_type):
         "exog_qdc": received_t,
         "carbon_tax_enabled": False,
     }
-    res = solve_trade_model(year, regions, params, drivers, elas, variant="no_cet", verbose=False)
+    res = solve_trade_model(year, regions, params, drivers, elas, verbose=False)
     return res, data, prod, regions, year
 
 

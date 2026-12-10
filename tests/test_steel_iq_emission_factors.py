@@ -19,7 +19,7 @@ sys.path.insert(0, str(_root / "src"))
 sys.path.insert(0, str(_root))
 
 from config import model_settings as ms
-from core_equation import _single_tech_carbon_policy
+from core_equation import _aggregate_carbon_policy
 from policy import compute_carbon_policy
 from projection import load_raw_future_inputs, load_steel_iq_emission_factors
 
@@ -117,17 +117,9 @@ def test_driver_emission_factors_take_precedence_over_a7():
     assert cbam[("CHA", "EUR")] == pytest.approx(2.7 * 100.0)
 
 
-@pytest.mark.parametrize("trade_tech, cha_eur_cbam, eur_price", [
-    ("fossil", 2.7 * 100.0, 1.75 * 100.0),
-    (None, 2.7 * 100.0, 1.75 * 100.0),
-    ("scrap", 0.4 * 100.0, 0.3 * 100.0),
-    ("RES", 0.0, 0.0),
-])
-def test_single_tech_carbon_policy_by_trade_tech(trade_tech, cha_eur_cbam, eur_price):
-    drivers = _drivers()
-    if trade_tech is not None:
-        drivers["trade_tech"] = trade_tech
-    carbon_price, cbam, subsidy = _single_tech_carbon_policy(drivers, ["CHA", "EUR"], {}, None, None)
-    assert cbam[("CHA", "EUR")] == pytest.approx(cha_eur_cbam)
-    assert carbon_price["EUR"] == pytest.approx(eur_price)
+def test_aggregate_carbon_policy_uses_fossil_basis():
+    """The single-aggregate (validation) solver prices its one good on the fossil basis."""
+    carbon_price, cbam, subsidy = _aggregate_carbon_policy(_drivers(), ["CHA", "EUR"], {}, None, None)
+    assert cbam[("CHA", "EUR")] == pytest.approx(2.7 * 100.0)
+    assert carbon_price["EUR"] == pytest.approx(1.75 * 100.0)
     assert all(v == 0.0 for v in subsidy.values())

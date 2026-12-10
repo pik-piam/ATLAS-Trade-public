@@ -1,7 +1,7 @@
 """Tests for the per-elasticity-profile calibration plumbing.
 
-Calibrated shares (alpha, PM0, theta_ces, PDC0, theta_cet) are backed out from base-year data
-conditional on sigma_imp/sigma_dom/sigma_exp (src/parameters.py::calibrate_model_params), so an
+Calibrated shares (alpha, PM0, theta_ces, PDC0) are backed out from base-year data
+conditional on sigma_imp/sigma_dom (src/parameters.py::calibrate_model_params), so an
 elasticity-sensitivity run needs its own calibration to keep the benchmark intact. Covers:
   * config.model_settings.validation_subdir / calibration_profile: which folder a profile's
     validation cache lives in (own folder only if a calibration elasticity differs from default);
@@ -23,7 +23,7 @@ sys.path.insert(0, str(_root / "src"))
 from config import model_settings as ms
 from parameters import calibrate_model_params
 
-_DEFAULT = {"sigma_dom": 6.0, "sigma_imp": 8.0, "sigma_exp": 2.0, "eta_s": 1.2, "eps_d": 0.1, "sigma_tech": 8.0}
+_DEFAULT = {"sigma_dom": 6.0, "sigma_imp": 8.0, "eta_s": 1.2, "eps_d": 0.1, "sigma_tech": 8.0}
 
 
 @pytest.fixture
@@ -112,8 +112,8 @@ def _toy_data():
 
 def test_calibrated_shares_depend_on_the_substitution_elasticities():
     data = _toy_data()
-    alpha_lo, theta_lo, _, lev_lo = calibrate_model_params(2020, data, {**_DEFAULT, "sigma_imp": 4.0, "sigma_dom": 3.0})
-    alpha_hi, theta_hi, _, lev_hi = calibrate_model_params(2020, data, {**_DEFAULT, "sigma_imp": 8.0, "sigma_dom": 6.0})
+    alpha_lo, theta_lo, lev_lo = calibrate_model_params(2020, data, {**_DEFAULT, "sigma_imp": 4.0, "sigma_dom": 3.0})
+    alpha_hi, theta_hi, lev_hi = calibrate_model_params(2020, data, {**_DEFAULT, "sigma_imp": 8.0, "sigma_dom": 6.0})
 
     assert not np.allclose(alpha_lo["alpha"].to_numpy(), alpha_hi["alpha"].to_numpy())
     assert not np.allclose(theta_lo["delta_dom"].to_numpy(), theta_hi["delta_dom"].to_numpy())

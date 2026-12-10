@@ -19,10 +19,8 @@ sys.path.insert(0, str(_root / "src"))
 
 from projection import (
     FutureRawInputs,
-    _build_single_tech_demand_driver,
     _build_total_demand_driver,
     build_future_demand_drivers,
-    build_single_tech_future_drivers,
 )
 
 
@@ -61,69 +59,6 @@ def test_build_future_demand_drivers_is_scenario_invariant():
     drivers = build_future_demand_drivers(raw_inputs, ["CHA"], scenarios=["PkBudg1000", "PkBudg650"])
 
     assert set(drivers.demand_by_scenario.keys()) == {"PkBudg1000", "PkBudg650"}
-    for scen in ("PkBudg1000", "PkBudg650"):
-        assert drivers.demand_by_scenario[scen].loc["CHA", 2030] == pytest.approx(1000.0)
-        assert drivers.demand_by_scenario[scen].loc["CHA", 2050] == pytest.approx(1200.0)
-
-
-def test_single_tech_demand_driver_full_demand_bypasses_share():
-    """full_demand=True must ignore share_col/remind_df entirely -- the returned
-    values equal fab_demand_df exactly, even though the share here is deliberately
-    not 1.0 (0.5, so a bug that still applied it would be caught)."""
-    fab_demand_df = pd.DataFrame({2030: [1000.0], 2050: [1200.0]}, index=["CHA"])
-    remind_df = pd.DataFrame({
-        "scenario": ["PkBudg1000", "PkBudg1000"],
-        "region": ["CHA", "CHA"],
-        "year": [2030, 2050],
-        "BF_BOF_Share": [0.5, 0.5],
-    })
-
-    out = _build_single_tech_demand_driver(
-        fab_demand_df, remind_df, "BF_BOF_Share", "PkBudg1000", ["CHA"], full_demand=True,
-    )
-
-    assert out.loc["CHA", 2030] == pytest.approx(1000.0)
-    assert out.loc["CHA", 2050] == pytest.approx(1200.0)
-
-
-def test_single_tech_demand_driver_default_still_scales_by_share():
-    """Default (full_demand=False) behavior is unchanged: fab_demand_df * share_col."""
-    fab_demand_df = pd.DataFrame({2030: [1000.0], 2050: [1200.0]}, index=["CHA"])
-    remind_df = pd.DataFrame({
-        "scenario": ["PkBudg1000", "PkBudg1000"],
-        "region": ["CHA", "CHA"],
-        "year": [2030, 2050],
-        "BF_BOF_Share": [0.5, 0.5],
-    })
-
-    out = _build_single_tech_demand_driver(fab_demand_df, remind_df, "BF_BOF_Share", "PkBudg1000", ["CHA"])
-
-    assert out.loc["CHA", 2030] == pytest.approx(500.0)
-    assert out.loc["CHA", 2050] == pytest.approx(600.0)
-
-
-def test_build_single_tech_future_drivers_full_demand_is_scenario_invariant():
-    """With full_demand=True, the demand driver no longer depends on the REMIND
-    share data at all -- every scenario gets the identical, unscaled fabrication
-    demand, even though the two scenarios' shares below deliberately differ."""
-    fab_demand_df = pd.DataFrame({2030: [1000.0], 2050: [1200.0]}, index=["CHA"])
-    remind_hbi_share_df = pd.DataFrame({
-        "scenario": ["PkBudg1000", "PkBudg1000", "PkBudg650", "PkBudg650"],
-        "region": ["CHA", "CHA", "CHA", "CHA"],
-        "year": [2030, 2050, 2030, 2050],
-        "BF_BOF_Share": [0.3, 0.3, 0.7, 0.7],
-    })
-    raw_inputs = FutureRawInputs(
-        fab_demand_df=fab_demand_df,
-        remind_hbi_share_df=remind_hbi_share_df,
-        hbi_exp_curve_fits=pd.DataFrame(),
-        grey_exp_curve_fits=pd.DataFrame(),
-    )
-
-    drivers = build_single_tech_future_drivers(
-        raw_inputs, ["CHA"], tech="fossil", full_demand=True, scenarios=["PkBudg1000", "PkBudg650"],
-    )
-
     for scen in ("PkBudg1000", "PkBudg650"):
         assert drivers.demand_by_scenario[scen].loc["CHA", 2030] == pytest.approx(1000.0)
         assert drivers.demand_by_scenario[scen].loc["CHA", 2050] == pytest.approx(1200.0)

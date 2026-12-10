@@ -68,7 +68,7 @@ def _status_ok(status):
 
 @pytest.mark.parametrize("nest", ["ces", "none"])
 def test_production_equals_demand_in_tonnes(nest):
-    res = solve_trade_model(2035, REGIONS, _params(), _drivers(nest), dict(ELAS), variant="no_cet", verbose=False)
+    res = solve_trade_model(2035, REGIONS, _params(), _drivers(nest), dict(ELAS), verbose=False)
     assert _status_ok(res["status"]), res["status"]
 
     demand_total = sum(DEMAND_T.values())
@@ -83,7 +83,7 @@ def test_production_equals_demand_in_tonnes(nest):
 def test_reported_psc_is_tonnage_weighted_producer_price():
     """psc (CES model) is the tonnage-weighted average of psc_e, so psc * qsc equals the
     per-tech production value; with no carbon price the net average equals the gross one."""
-    res = solve_trade_model(2035, REGIONS, _params(), _drivers("ces"), dict(ELAS), variant="no_cet", verbose=False)
+    res = solve_trade_model(2035, REGIONS, _params(), _drivers("ces"), dict(ELAS), verbose=False)
     psc = res["psc"].set_index("i")
     qsc = res["qsc"].set_index("i")["production"]
     tech = res["qsc_e"].merge(res["psc_e"], on=["e", "region"])
@@ -110,7 +110,7 @@ def _carbon_drivers(nest):
 def test_price_reporting_matches_ces_spending_identities():
     """Average EUR/t prices must reproduce CES spending exactly: per tech and importer,
     sum_i q_ij * p_ij = pm_e * qm_e; per region, pc_avg * tonnes = pdc * qdc_composite."""
-    res = solve_trade_model(2035, REGIONS, _params(), _carbon_drivers("ces"), dict(ELAS), variant="no_cet", verbose=False)
+    res = solve_trade_model(2035, REGIONS, _params(), _carbon_drivers("ces"), dict(ELAS), verbose=False)
     assert _status_ok(res["status"]), res["status"]
 
     pij = res["p_ij_e"]
@@ -138,8 +138,8 @@ def test_price_reporting_matches_ces_spending_identities():
     assert mf.at["AAA", "rebate_cost"] > 0 and mf.at["CCC", "rebate_cost"] == 0
 
 
-def test_price_reporting_single_tech_model():
-    res = solve_trade_model(2035, REGIONS, _params(), _carbon_drivers("none"), dict(ELAS), variant="no_cet", verbose=False)
+def test_price_reporting_aggregate_model():
+    res = solve_trade_model(2035, REGIONS, _params(), _carbon_drivers("none"), dict(ELAS), verbose=False)
     assert _status_ok(res["status"]), res["status"]
     ppt = res["price_per_tonne"].set_index("region")
     pdc = res["pdc"].set_index("i")["price_comp"]
@@ -175,8 +175,8 @@ def test_homogeneity_prices_scale_quantities_unchanged():
     by k multiplies every price by k and leaves every quantity unchanged (with carbon
     price, CBAM and export rebates active)."""
     k = 2.5
-    base = solve_trade_model(2035, REGIONS, *_scaled_inputs(1.0), dict(ELAS), variant="no_cet", verbose=False)
-    scaled = solve_trade_model(2035, REGIONS, *_scaled_inputs(k), dict(ELAS), variant="no_cet", verbose=False)
+    base = solve_trade_model(2035, REGIONS, *_scaled_inputs(1.0), dict(ELAS), verbose=False)
+    scaled = solve_trade_model(2035, REGIONS, *_scaled_inputs(k), dict(ELAS), verbose=False)
     assert _status_ok(base["status"]) and _status_ok(scaled["status"])
 
     quantities = [("qsc_e", ["e", "region"], "production_e"), ("qd_e", ["e", "region"], "q_dom_e"),
@@ -195,10 +195,10 @@ def test_homogeneity_prices_scale_quantities_unchanged():
 def test_zero_carbon_price_equals_no_policy():
     """Carbon tax, CBAM and export rebates switched on with a zero CO2 price must give
     exactly the no-policy solution."""
-    no_policy = solve_trade_model(2035, REGIONS, _params(), _drivers("ces"), dict(ELAS), variant="no_cet", verbose=False)
+    no_policy = solve_trade_model(2035, REGIONS, _params(), _drivers("ces"), dict(ELAS), verbose=False)
     zero = _carbon_drivers("ces")
     zero["carbon_price"] = {r: 0.0 for r in REGIONS}
-    zero_policy = solve_trade_model(2035, REGIONS, _params(), zero, dict(ELAS), variant="no_cet", verbose=False)
+    zero_policy = solve_trade_model(2035, REGIONS, _params(), zero, dict(ELAS), verbose=False)
     assert _status_ok(no_policy["status"]) and _status_ok(zero_policy["status"])
 
     for table, keys, col in [("qsc_e", ["e", "region"], "production_e"), ("q_ij_e", ["e", "i", "j"], "quantity_e"),
@@ -210,7 +210,7 @@ def test_zero_carbon_price_equals_no_policy():
 
 
 def test_ces_diagnostics_report_closed_balance():
-    res = solve_trade_model(2035, REGIONS, _params(), _drivers("ces"), dict(ELAS), variant="no_cet", verbose=False)
+    res = solve_trade_model(2035, REGIONS, _params(), _drivers("ces"), dict(ELAS), verbose=False)
     assert res["_tech_demand_ratio"] == pytest.approx(1.0, abs=1e-6)
     assert res["tonnage_residual"]["residual"].abs().max() < 1e-6 * max(DEMAND_T.values())
     # The CES composite is reported separately and is not forced to equal tonnes.

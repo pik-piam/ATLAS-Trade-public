@@ -15,11 +15,9 @@ _root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_root / "src"))
 
 from projection import (
-    FutureRawInputs,
     _select_one_fit_per_region,
     build_grey_exp_supply_curve_driver,
     build_hbi_exp_supply_curve_driver,
-    build_single_tech_supply_driver,
     build_tech_supply_curve_drivers,
 )
 
@@ -152,27 +150,3 @@ def test_build_tech_supply_curve_drivers_adds_scrap_when_given():
     out = build_tech_supply_curve_drivers(hbi, grey, ["A"], scrap_curves=scrap)
     assert set(out.keys()) == {"RES", "fossil", "scrap"}
     assert out["scrap"]["A"]["type"] == "exp"
-
-
-def test_build_single_tech_supply_driver_dispatches_scrap():
-    scrap_fits = pd.DataFrame([_fit_row("A", "exp", exp_scale=700.0, exp_rate=0.003)])
-    raw_inputs = FutureRawInputs(
-        fab_demand_df=None,
-        remind_hbi_share_df=pd.DataFrame(),
-        hbi_exp_curve_fits=pd.DataFrame(),
-        grey_exp_curve_fits=pd.DataFrame(),
-        scrap_exp_curve_fits=scrap_fits,
-    )
-    out = build_single_tech_supply_driver(raw_inputs, ["A"], tech="scrap")
-    assert out["A"]["type"] == "exp"
-
-
-def test_build_single_tech_supply_driver_scrap_without_fits_raises():
-    raw_inputs = FutureRawInputs(
-        fab_demand_df=None,
-        remind_hbi_share_df=pd.DataFrame(),
-        hbi_exp_curve_fits=pd.DataFrame(),
-        grey_exp_curve_fits=pd.DataFrame(),
-    )
-    with pytest.raises(ValueError, match="scrap"):
-        build_single_tech_supply_driver(raw_inputs, ["A"], tech="scrap")

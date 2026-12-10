@@ -144,11 +144,11 @@ def test_calibration_year_reproduced_at_each_price_basis(basis):
     regions = data["regions"]
     elas = ms.ELAS_VALIDATION.copy()
     recal = cp.recalibrate(basis, calib_year=year, region_set=region_set, regions=regions,
-                           elasticities=elas, variant="no_cet", grey_fits=raw.grey_exp_curve_fits)
+                           elasticities=elas, grey_fits=raw.grey_exp_curve_fits)
     prod = data["production"][data["production"]["t"] == year].set_index("i")
     received_t = (prod["domestic_qty"] + prod["total_import_qty"]).to_dict()
     drivers = {"green_grey_nest": "none", "exog_qdc": received_t, "carbon_tax_enabled": False}
-    res = solve_trade_model(year, regions, recal.params, drivers, elas, variant="no_cet", verbose=False)
+    res = solve_trade_model(year, regions, recal.params, drivers, elas, verbose=False)
     assert getattr(res["status"], "name", str(res["status"])) in OK_STATUS, res["status"]
 
     obs = data["trade"][data["trade"]["t"] == year].groupby(["i", "j"])["weight"].sum()
@@ -161,3 +161,101 @@ def test_calibration_year_reproduced_at_each_price_basis(basis):
     assert rel(res["qd"].set_index("i")["q_dom"], prod["domestic_qty"]) < 1e-6
     assert rel(res["qsc"].set_index("i")["production"], prod["prod"]) < 1e-6
     assert rel(res["pd"].set_index("i")["price_dom"], recal.diagnostics["ref_price"]) < 1e-6
+
+
+# ---------------------------------------------------------
+# Wedge options: median benchmark (--wedge-benchmark) and additive form (--wedge-form)
+# ---------------------------------------------------------
+
+@pytest.mark.parametrize("ctype", sorted(CURVES))
+def test_shift_curve_price_adds_constant_not_carbon(ctype):
+    spec = {"type": ctype, "params": dict(CURVES[ctype])}
+    shifted = cp.shift_curve_price(spec, 75.0)
+    assert shifted["type"] == ("exp_off" if ctype == "exp" else ctype)
+    base = curve_class_for(ctype)(**spec["params"])
+    new = curve_class_for(shifted["type"])(**shifted["params"])
+    for q in (5.0, 60.0):
+        assert new.evaluate(qty_mt=q) == pytest.approx(base.evaluate(qty_mt=q) + 75.0)
+        assert new.evaluate(qty_mt=q, carbon_price=80.0) == pytest.approx(base.evaluate(qty_mt=q) + 155.0)
+    assert spec["params"] == CURVES[ctype]  # input not mutated
+    # Shifting twice accumulates; scaling an exp_off curve scales the offset too.
+    again = cp.shift_curve_price(shifted, -75.0)
+    assert curve_class_for(again["type"])(**again["params"]).evaluate(qty_mt=20.0) == pytest.approx(
+        base.evaluate(qty_mt=20.0))
+    scaled = cp.scale_curve_price(shifted, 1.3)
+    assert curve_class_for(scaled["type"])(**scaled["params"]).evaluate(qty_mt=20.0) == pytest.approx(
+        1.3 * new.evaluate(qty_mt=20.0))
+
+
+def test_shift_curve_price_rejects_elasticity_curve():
+    spec = {"type": "elasticity", "params": {"base_price": 500.0, "base_qty_mt": 40.0, "eta": 1.2}}
+    with pytest.raises(ValueError, match="No additive price field"):
+        cp.shift_curve_price(spec, 10.0)
+
+
+def test_exp_off_is_not_an_upstream_fit_model():
+    from supply_curves import registered_fit_models
+    assert "exp_off" not in registered_fit_models()
+    assert "exp" in registered_fit_models()
+
+
+def test_additive_and_multiplicative_wedge_agree_at_calibration_output():
+    """At the calibration output (curve price = c_i) both forms give Gamma_i * c_i; away
+    from it the additive form keeps the curve's EUR/t slope, the multiplicative one scales it."""
+    q0 = 30.0
+    specs = {r: {"type": "exp", "params": {"scale": s, "rate": 0.01}} for r, s in (("A", 400.0), ("B", 500.0))}
+    cost = {r: curve_class_for("exp")(**sp["params"]).evaluate(qty_mt=q0) for r, sp in specs.items()}
+    wedge = {"A": 1.25, "B": 0.9}
+    mult = cp.apply_price_wedge({"grey": specs}, wedge, form="mult")["grey"]
+    add = cp.apply_price_wedge({"grey": specs}, wedge, cost=cost, form="add")["grey"]
+    ev = lambda sp, q: curve_class_for(sp["type"])(**sp["params"]).evaluate(qty_mt=q)
+    for r in specs:
+        assert ev(mult[r], q0) == pytest.approx(wedge[r] * cost[r])
+        assert ev(add[r], q0) == pytest.approx(wedge[r] * cost[r])
+        assert ev(add[r], 60.0) - ev(add[r], q0) == pytest.approx(ev(specs[r], 60.0) - ev(specs[r], q0))
+    with pytest.raises(ValueError, match="needs the calibration costs"):
+        cp.apply_price_wedge({"grey": specs}, wedge, form="add")
+
+
+def test_weighted_median():
+    x = pd.Series({"A": 0.8, "B": 1.0, "C": 1.5})
+    assert cp.weighted_median(x, pd.Series({"A": 1.0, "B": 1.0, "C": 1.0})) == 1.0
+    assert cp.weighted_median(x, pd.Series({"A": 0.1, "B": 0.2, "C": 0.7})) == 1.5
+    assert cp.weighted_median(x, pd.Series({"A": 0.6, "B": 0.2, "C": 0.2})) == 0.8
+
+
+def test_wedge_option_key_tags():
+    tag = lambda **k: ms.calib_price_key_tag("mix_adjusted", "constant", wedge_avg=True, wedge_lambda=1.0, **k)
+    assert tag() == "_pb-mixw-gavg"
+    assert tag(wedge_benchmark="median") == "_pb-mixw-gavg-gmed"
+    assert tag(wedge_benchmark="median", wedge_form="add") == "_pb-mixw-gavg-gmed-add"
+    assert ms.calib_price_key_tag("cost", "constant", wedge_benchmark="median", wedge_form="add") == "_pb-cost"
+
+
+@pytest.mark.parametrize("wedge_avg", [False, True])
+def test_median_benchmark_rescales_gamma_only(monkeypatch, wedge_avg):
+    """--wedge-benchmark median: Gamma divided by one constant, its production-weighted median
+    is 1, and P0 = Gamma * c_i still (so relative base-year prices are unchanged)."""
+    from projection import load_raw_future_inputs
+
+    year, region_set = ms.FUTURE_BASE_CALIB_YEAR, "REMIND"
+    needed = [ms.model_input_path(ms.region_set_file(k, region_set)) for k in ("A4", "A3F", "A3H")]
+    if not all(p.exists() for p in needed):
+        pytest.skip("model inputs not available")
+    raw = load_raw_future_inputs(grey_supply_source="steel_iq", region_set=region_set)
+    _, prod = cp._year_data(region_set, year)
+    regions = sorted(prod.index)
+    monkeypatch.setattr(ms, "CALIB_WEDGE_AVG", wedge_avg)
+    run = {}
+    for bench in ("mean", "median"):
+        monkeypatch.setattr(ms, "CALIB_WEDGE_BENCHMARK", bench)
+        run[bench] = cp.recalibrate("mix_adjusted", calib_year=year, region_set=region_set, regions=regions,
+                                    elasticities=ms.ELAS_VALIDATION.copy(),
+                                    grey_fits=raw.grey_exp_curve_fits)
+    g_mean, g_med = pd.Series(run["mean"].wedge), pd.Series(run["median"].wedge)
+    ratio = g_mean / g_med
+    assert ratio.max() / ratio.min() - 1.0 < 1e-12
+    d = run["median"].diagnostics
+    w = d[[f"prod_mt_{y}" for y in ms.PRICE_REF_YEARS]].mean(axis=1) if wedge_avg else d["production_mt"]
+    assert cp.weighted_median(g_med, w) == pytest.approx(1.0)
+    assert (d["ref_price"] - g_med * d["cost"]).abs().max() < 1e-9
