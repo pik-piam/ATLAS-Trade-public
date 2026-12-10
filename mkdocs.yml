@@ -1,5 +1,5 @@
 site_name: ATLAS-Trade
-site_description: Armington-CES green-vs-grey steel trade model and data-processing pipeline
+site_description: Armington-CES trade model for green and grey steel and primary plastics
 docs_dir: docs
 
 theme:
@@ -24,7 +24,7 @@ nav:
   - User Guide: user_guide.md
   - Visualization CLI Guide: viz_cli_guide.md
   - Model Documentation: model_documentation.md
-  - API Reference: reference.md
+  - Calibration Price Basis: calibration_price_basis.md
 
 markdown_extensions:
   - admonition

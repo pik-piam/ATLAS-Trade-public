@@ -1,472 +1,311 @@
 # ATLAS-Trade: User Guide
 
-User guide for running the Armington-CES green-vs-grey steel trade model.
+How to install and run the ATLAS-Trade model: an Armington-CES trade model for green and grey
+steel (and for primary plastics), solved as a mixed complementarity problem with GAMSPy.
+
+The workflow has three steps, all run from the repository root:
+
+1. **Calibrate and validate** against historical data (`run/run_history_calibration.py`,
+   `run/run_history_validation.py`). Validation writes the calibration cache the projections
+   load.
+2. **Project** future trade, production and prices (`run/run_future_scenarios.py`).
+3. **Analyse** the saved runs with the plotting scripts (see [Plotting and analysis](#plotting-and-analysis)
+   and the [Visualization CLI Guide](viz_cli_guide.md)).
+
+---
 
 ## Prerequisites
 
-- **Python 3.11** is required (as specified in `pyproject.toml`)
-- **[Pixi](https://pixi.sh)** is the only supported package manager for this project — install it first.
-- **A GAMS license** is required. The solver ([src/core_equation.py](../src/core_equation.py)) is built on [GAMSPy](https://gamspy.readthedocs.io/), which needs a valid GAMS license to solve anything beyond toy-sized problems. Without one, model runs will fail or silently hit size limits. Obtain a license (or a demo/community license, if sufficient for your problem size) before proceeding.
-- **Model input data**: this repository does not include or auto-fetch `data/raw_data/`, `data/processed_data/`, or `data/model_inputs/` — they are git-ignored and the DVC remote configured in `.dvc/config` currently points at a local path on the maintainer's machine, not a shared/public remote. This data is produced by [ATLAS-Trade_data-pipeline](https://github.com/philouhawi/ATLAS-Trade_data-pipeline), which is currently a **private** repository. To get access, request it from the GitHub admin of that repo. There is currently no self-service way to pull the data otherwise.
+- **[Pixi](https://pixi.sh)** is the only supported package manager. It reads its configuration
+  from `[tool.pixi.*]` in `pyproject.toml` and installs Python 3.11 itself.
+- **A GAMS license.** The solver is built on [GAMSPy](https://gamspy.readthedocs.io/) and the
+  PATH solver; without a license, model runs fail or hit the demo size limits.
+- **Model input data** in `data/model_inputs/`. They are not part of this repository; they are
+  produced by [ATLAS-Trade_data-pipeline](https://github.com/pik-piam/ATLAS-Trade_data-pipeline-public),
+  which writes them there. `data/model_inputs/` is git-ignored.
 
 ## Installation
 
-### 1. Install Pixi
-
-This project uses [pixi](https://pixi.sh) as its **only** supported package manager. `pixi install` reads its configuration directly from `[tool.pixi.*]` in `pyproject.toml` — there is no separate `pixi.toml` and no separate manual dependency-install step.
-
-**Platform note:** `pyproject.toml`'s `[tool.pixi.workspace]` declares `platforms = ["win-64", "linux-64", "osx-64", "osx-arm64"]`. Linux/macOS support has not yet been tested end-to-end (including whether the GAMS solver behaves identically there) — if `pixi install` or a model run fails on your platform, report it rather than assuming it's supported.
-
-### 2. Clone the Repository
-
-**Important:** Clone the `tradephilouhawi` branch, not `main`:
-
 ```bash
-git clone -b tradephilouhawi https://github.com/pik-piam/ATLAS-Trade.git
-cd ATLAS-Trade
-```
-
-### 3. Install Dependencies
-
-Install all dependencies (including development dependencies) using pixi:
-
-```bash
+git clone https://github.com/pik-piam/ATLAS-Trade-public.git
+cd ATLAS-Trade-public
 pixi install
 ```
 
-This creates a pixi environment with all required packages resolved from `pyproject.toml` / locked in `pixi.lock`.
+Run scripts either inside `pixi shell` or with `pixi run python <script>`. The examples below
+use plain `python` and assume an activated `pixi shell`.
 
-### 4. Activate the Environment
-
-To activate the pixi environment:
-
-```bash
-pixi shell
-```
-
-This will start a new shell with the environment activated. Alternatively, you can run commands directly in the environment:
+The test suite and linters are in the `dev` environment:
 
 ```bash
-pixi run python run/run_future_scenarios.py
+pixi run -e dev python -m pytest
 ```
+
+Several tests read `data/model_inputs/` and need the model inputs in place; some of them also
+need a GAMS license. The environments are declared for Windows, Linux and macOS; only Windows
+has been tested end to end.
 
 ---
 
-## Steps for Parameter Calibration
+## 1. Calibration and validation
 
-Before running future projections, you must first generate the parameter caches.
+### Calibration plots
 
-#### 1. Calibration
-
-The calibration script computes parameters for all years (1995-2024):
-
-```Python
+```bash
 python run/run_history_calibration.py
 ```
 
-Also accepts `--region-set {REMIND,ATLAS}` (default: `REMIND`) — see [Region Set](#region-set)
-below. Under `ATLAS`, diagnostic plots go to `calibration_ATLAS`/`comparison_ATLAS`-suffixed
-output folders so they don't overwrite REMIND's.
+Calibrates the Armington share parameters for every year from 1995 to 2024 (and their 3-year
+rolling average) and saves plots of them, as a check of parameter stability. It writes to
+`outputs/output_no_cet/calibration/`. This step is optional: the projections read the cache
+from the validation step.
 
-Also accepts `--good {steel,plastics}` (default: `steel`) — see [Traded Good](#traded-good)
-below. `--good plastics` calibrates the primary-plastics composite good and writes to
-`calibration_plastics`-suffixed folders.
+### Validation (required before projections)
 
-#### 2. Validation
-
- The validation script creates the cache file that `run_future_scenarios.py` requires.
-
-```Python
+```bash
 python run/run_history_validation.py
 ```
 
-Also accepts `--region-set {REMIND,ATLAS}` — **must match** whichever `--region-set` you plan
-to pass to `run_future_scenarios.py`/`run_climate_club.py` later, since each region set gets
-its own cache file (`full_results_cache.pkl` under `validation/` for REMIND;
-`full_results_cache_ATLAS.pkl` under `validation_ATLAS/` for ATLAS) so the two never collide
-or silently overwrite each other.
+Calibrates the parameters for 2015-2024, solves each historical year with the 2015 parameters
+in the aggregate (single-good) model, compares the result with observed trade, production and
+prices, and saves validation plots and the calibration cache
+`outputs/output_no_cet/validation/full_results_cache.pkl`.
 
-Also accepts `--good {steel,plastics}`, which likewise gets its own folder
-(`validation_plastics/`) and cache, and must match the `--good` passed to
-`run_future_scenarios.py` later. The cache records which good it was built for, so a mismatch
-prints a warning.
+Both scripts take the same three options, and the projection must use the same values:
 
-Also accepts `--elasticity-profile <name>` (default: `default`) for **elasticity sensitivity runs**.
-The calibrated shares (`alpha`, `PM0`, `theta_ces`, `PDC0`, `theta_cet`) are backed out from base-year
-data *conditional on* `sigma_imp`/`sigma_dom`/`sigma_exp`. A sensitivity run at a different sigma that
-reused the default shares would not reproduce the benchmark, so its result would mix the behavioural
-response with a benchmark break. Run validation once per profile that changes one of those three
-elasticities (`sigma_imp_4/6/10`, `sigma_dom_2.5/3.8/4.5`), then pass the same `--elasticity-profile` to
-`run_future_scenarios.py`/`run_climate_club.py`; they pick up the matching cache from
-`validation__<profile>/` (with `--region-set ATLAS`: `validation_ATLAS__<profile>/`) and warn if the
-cache was calibrated at different elasticities. Profiles that only change `sigma_tech`, `eta_s` or `eps_d`
-don't enter the calibration and reuse the default cache (running validation for them is a no-op).
-The two flags combine: `--good plastics --elasticity-profile sigma_dom_5.5` writes to
-`validation_plastics__sigma_dom_5.5/`. The valid profiles depend on the good
-(`ELASTICITY_PROFILES_BY_GOOD` in `config/model_settings.py`).
+| Switch | Default | Options | Description |
+|---|---|---|---|
+| `--good` | `steel` | `steel`, `plastics` | Traded good. Plastics writes to `..._plastics` folders. |
+| `--region-set` | `REMIND` | `REMIND`, `ATLAS` | REMIND's 12 regions (H12) or ATLAS's 27 regions. ATLAS writes to `..._ATLAS` folders. Plastics requires `REMIND`. |
+| `--elasticity-profile` | `default` | see [Elasticity profiles](#elasticity-profiles) | Validation only. Profiles that change `sigma_imp` or `sigma_dom` need their own calibration and write to `validation__<profile>/`. |
+
+The calibrated shares depend on `sigma_imp` and `sigma_dom`. A sensitivity run with different
+values on the default calibration would not reproduce the base year, so run validation once per
+profile that changes one of them, then pass the same `--elasticity-profile` to the projection.
+Profiles that only change `sigma_tech`, `eta_s` or `eps_d` reuse the default cache.
 
 ---
 
-## Model usage
+## 2. Projections
 
-After having computed the parameters (`run_history_calibration.py`) and created the parameter cache (`run_history_validation.py`), you can run the model.
-
-But **CAUTION: The model has a set of CLI switches with which you can configure the model run as you deem fit (see below).** Make use of them to set up the model you like to have.
-
-Most generally, you can run the model with:
-
-```Python
+```bash
 python run/run_future_scenarios.py
 ```
 
-**This will run the default CLI setup:**
+With no options this runs the 2-tech steel model (`--run-model green-grey`) for 2035, 2040 and
+2050, without CO2 price, with a domestic CO2 price and with a CBAM, and then draws the figures.
+Every option that changes results is part of the cache filename, so runs with different options
+are stored side by side.
 
-```Python
-python run_future_scenarios.py --run-model both --alpha-green historic --projection-years 2035,2040,2050 --co2price all --green-grey-share-mode equal --export-subsidy False --export-subsidy-pct 1.0 --calib-year 2022 --scenario-PkBudg 1000 --all
-```
+### Common runs
 
----
+```bash
+# 2-tech steel model (fossil vs green), model only
+python run/run_future_scenarios.py --model
 
-## Model Variants
+# 3-tech steel model (fossil vs green vs scrap-EAF), with the export rebate
+python run/run_future_scenarios.py --run-model green-grey-scrap --export-subsidy --model
 
-The solver ([src/core_equation.py](../src/core_equation.py)) implements three model formulations, documented in detail in [docs/model_documentation.md](model_documentation.md):
+# MIC3: fossil steel only, EUR plant costs shifted by the MIC3 policy track
+python run/run_future_scenarios.py --green-grey-share-mode single-fossil \
+    --grey-supply-source steel_iq-mic3_policy --model
 
-| Variant                                                     | Function                        | Reached via                                | Status                                                 |
-| ------------------------------------------------------------ | -------------------------------- | -------------------------------------------- | -------------------------------------------------------- |
-| Single-technology Armington-CES (aggregate only)            | `_solve_trade_model_no_cet_legacy` | `--run-model single-res` / `single-fossil` / `single-scrap` | Legacy / backward-compatibility                        |
-| Armington-CES with per-technology CES Nesting (2-tech green/grey, or 3-tech green/grey/scrap) | `_solve_trade_model_no_cet`        | `--run-model green-grey` (or `both`); `--run-model green-grey-scrap` for 3-tech       | **Primary / recommended** for future projections |
-| CET (Constant Elasticity of Transformation)                 | `_solve_trade_model_cet`           | `MODEL_VARIANT_DEFAULT = "cet"` in `config/model_settings.py` | **Deprecated** — kept for backward compatibility only |
-
-`MODEL_VARIANT_DEFAULT` in [config/model_settings.py](../config/model_settings.py) selects between `"no_cet"` (recommended) and `"cet"` (deprecated) — it is not exposed as a CLI switch, so switching to the deprecated CET variant means editing that file directly.
-
-Within `no_cet`, the `green_grey_nest` driver (set internally based on `--run-model`) controls whether technologies are split:
-
-- `"ces"` — per-technology CES nesting with independent supply and demand: fossil vs RES (2-tech) for `--run-model green-grey`/`both`, or fossil vs RES vs scrap (3-tech) for `--run-model green-grey-scrap`. Which technologies are active is driven by `drivers["supply_curves_by_tech"]`'s keys, not hardcoded.
-- `"none"`/`"original"`/`"legacy"` — aggregate-only, single-technology mode. Used for `--run-model single-res`/`single-fossil`/`single-scrap`, and for historical validation runs.
-
-### Model Selection Guide
-
-| Use case                          | Recommended variant | Nesting mode |
-| ---------------------------------- | -------------------- | -------------- |
-| Historical validation             | `no_cet`           | `none`      |
-| Future projections (multi-tech)   | `no_cet`           | `ces`       |
-| Single-technology runs            | `no_cet` (legacy path via `_no_cet_legacy`) | `none`      |
-| Elasticity-profile sensitivity (`sigma_dom`/`sigma_imp`/`sigma_tech`) | `no_cet`           | `ces`       |
-
----
-
-## CLI Options for the model (in run_future_scenarios.py)
-
-#### Traded Good
-
-| Switch     | Default   | Options                | Description                   |
-| ---------- | --------- | ---------------------- | ----------------------------- |
-| `--good` | `steel` | `steel`, `plastics` | Which traded good to project. |
-
-`--good plastics` projects the primary-plastics composite good (UNEP NGP primary HS codes). It
-needs a plastics validation cache first (`run_history_validation.py --good plastics`) and differs
-from steel in four ways:
-
-- **Demand** comes from the A_6c remind-mfa fabrication file, used directly (no REMIND
-  technology-share multiplication), under a single `Baseline` scenario — so `--scenario-PkBudg`
-  has no effect.
-- **Supply** is isoelastic: no fitted cost curves exist, so each region's supply is anchored at
-  its calibrated base-year (price, quantity) point with elasticity `eta_s`. `--grey-supply-source`
-  is therefore ignored.
-- **No technology split**: the green/grey CES nest is collapsed to one technology, so
-  `--run-model` must be `green-grey` and `--green-grey-share-mode` must be `single-fossil`
-  (the default for plastics) or `single-RES`.
-- **No carbon pricing**: requires `--co2price none`, because the A_7 CO2 intensities are
-  steel-specific. See "Plastics Good" in [model_documentation.md](model_documentation.md).
-
-Plastics requires `--region-set REMIND` (its production/demand inputs exist only at H12
-resolution) and writes to its own `outputs/<variant>/future_plastics/` tree, with `_good-plastics`
-appended to the cache key, so steel and plastics results never collide. 
-
-#### Region Set
-
-| Switch            | Default  | Options            | Description                                                                                                  |
-| ----------------- | -------- | ------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `--region-set`  | `REMIND` | `REMIND`, `ATLAS` | Region taxonomy to run against: REMIND's 12-region (H12) mapping, or ATLAS's 27-region mapping.               |
-
-**Must match** the `--region-set` used when the calibration cache being loaded (via
-`run_history_validation.py`) was built — see [Steps for Parameter Calibration](#steps-for-parameter-calibration)
-above. If they don't match, the run prints a warning and tells you to re-run
-`run_history_validation.py` with the right `--region-set`.
-
-Two things to know before running with `--region-set ATLAS`:
-
-- `--green-grey-share-mode shares` is fully supported: ATLAS's DRI-share data is mirrored from
-  each region's designated REMIND parent (e.g. `KOR` mirrors `JPN`, `TUR` mirrors `NEU`) — see
-  [docs/atlas_region_expansion_plan.md](atlas_region_expansion_plan.md) for the full mapping
-  and rationale.
-- The default `--grey-supply-source` is `steel_iq`, which has full ATLAS coverage (27 of 27
-  regions, including `CAM`). The `gsct-YYYY` sources only have grey/fossil supply-curve
-  coverage for 12 non-H12 ATLAS region codes — see below.
-
-#### Grey/Fossil Supply-Curve Source
-
-| Switch                     | Default      | Options                                    | Description                                                                                          |
-| --------------------------- | ------------ | -------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `--grey-supply-source`   | `steel_iq` | `steel_iq`, `steel_iq-<scenario>`, `gsct-2015` … `gsct-2021` | Grey/fossil steel supply-curve data source: the Steel-IQ fit (route group depends on `--run-model`: `combined` for 2-tech, `fossil_unabated` for the 3-tech `green-grey-scrap` bundle; `steel_iq` is the `baseline_2026` track), a Steel-IQ input-cost sensitivity scenario `steel_iq-<scenario>` (same files and route-group logic, also usable with scrap), or a specific year of the Transition Zero GSCT fit (no scrap-EAF equivalent). |
-
-**Steel-IQ sensitivity scenarios** (`steel_iq-<scenario>`): the `A_11d` files carry, next to
-`baseline_2026`, iron-ore and coking-coal price-shock scenarios. Use them via e.g.
-`--grey-supply-source steel_iq-iron_ore_up10`; the source is part of the cache key, so runs
-never overwrite each other.
-
-Each scenario has fits for 2030–2050, like the baseline, so a projection year is matched to its
-own fit year and the difference to the baseline isolates the price shock. Available scenarios
-(`STEEL_IQ_SCENARIOS` in `config/model_settings.py`):
-
-- iron-ore ladder: `iron_ore_up5`, `iron_ore_up10`, `iron_ore_up15`, `iron_ore_up37_5`,
-  `iron_ore_up50`
-- coking-coal-and-coal ladder: `coking_coal_and_coal_up10/20/30/50/75/100`
-- six paired shocks: `combined_iron5_coal10`, `combined_iron10_coal20`,
-  `combined_iron15_coal30`, `combined_iron25_coal50`, `combined_iron37_5_coal75`,
-  `combined_iron50_coal100`
-
-These are also what the `--mode sensitivity` reports sweep (`GREY_SUPPLY_SWEEP_SOURCES`; one
-extra cached run per entry, so trim it there if 17 is more than you need). The list is
-hard-coded and checked against the data by `tests/test_grey_supply_scenarios.py` -- re-run
-that test after regenerating `A_11d`. Scenarios in the files that only carry a single
-"baseline"-year snapshot (e.g. `baseline_2035`) are deliberately not selectable.
-
-See [Region Set](#region-set) above for ATLAS-specific coverage caveats.
-
-| Switch          | Default  | Options                                                     | Description                                                                                      |
-| --------------- | -------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `--run-model` | `both` | `green-grey`, `green-grey-scrap`, `single-res`, `single-fossil`, `single-scrap`, `both` | Run the 2-tech green-grey model, the 3-tech green-grey-scrap model, a single-tech model, or `both` (green-grey + single-res + single-fossil -- green-grey-scrap/single-scrap require explicit selection). Each bundle writes to its own `outputs/<variant>/future/<bundle>/` folder. |
-
-#### Execution Stages
-
-| Switch            | Default         | Options | Description                                            |
-| ----------------- | --------------- | ------- | ------------------------------------------------------ |
-| (no flag)         | Runs all stages | -       | Default behavior when no stage flags are specified     |
-| `--all`         | Runs all stages | -       | Explicitly run model, sensitivity, and visualization   |
-| `--model`       | Runs all stages | -       | Run only the model stage                               |
-| `--sensitivity` | Runs all stages | -       | Run model and the single-tech elasticity sensitivity sweep (single-res/single-fossil only — green-grey has no in-model sweep; see [Understanding Outputs](#understanding-outputs)) |
-| `--viz`         | Runs all stages | -       | Run only visualization stage (requires existing cache) |
-
-#### Calibration Year
-
-The calibration year can be adjusted according to changing assumptions and preferences with regard to the year / 3-year average the parameters are calibrated to. It can be a year / average between 1995-2024.
-
-The default is **2022** (`FUTURE_BASE_CALIB_YEAR` in [config/model_settings.py](../config/model_settings.py)) — the most recent year where all input datasets (production, trade flows, transport and trade costs) are complete, and the recommended year for future-projection analysis.
-
-| Switch           | Default  | Options                                               | Description                                                                                                              |
-| ---------------- | -------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `--calib-year` | `2022` | `<year>`, `base`, `average`, `average-<year>` | Specific year (1995-2024, default 2022), `VALID_BASE_YEAR` (2015), most recent smoothed params, or smoothed params for specific year |
-
-##### Examples
-
-- `--calib-year 2022`: Use raw calibrated parameters from year 2022 (`FUTURE_BASE_CALIB_YEAR`) — default behavior
-- `--calib-year 2020`: Use raw calibrated parameters from year 2020
-- `--calib-year base`: Use `VALID_BASE_YEAR` (2015) — this is the calibration/validation-range anchor used by `run_history_calibration.py`/`run_history_validation.py`, not the recommended year for projections; use it only if you specifically need the validation baseline
-- `--calib-year average`: Use 3-year smoothed parameters ending at `VALID_YEAR_MAX` (2024)
-- `--calib-year average-2020`: Use 3-year smoothed parameters ending at year 2020
-
-> **Note:** `run/analyze_policy_sensitivity.py`, `run/visualize_calib_year_trade_sweep.py`, and `src/viz_resource_shuffling.py` (not `run_future_scenarios.py`) each have their own `--base-calib-year` CLI switch for their reference/central run, but all of them default to the same `FUTURE_BASE_CALIB_YEAR` constant in [config/model_settings.py](../config/model_settings.py), so they can't drift apart from each other or from the `run_future_scenarios.py` default above.
-
-#### Projection Years
-
-It is suggested to run one year (e.g. detailing 2035) alone, as this saves compute time. Moreover, this is a static model, and so comparing results across different times offers limited insights.
-
-| Switch                 | Default                 | Options                       | Description                                                                   |
-| ---------------------- | ----------------------- | ----------------------------- | ----------------------------------------------------------------------------- |
-| `--projection-years` | `2035,2040,2050` | Comma-separated list of years | Years to use for projections and sensitivity sweeps (e.g.,`2030,2040,2050`) |
-
-Examples
-
-- `--projection-years 2035`: Uses 2035 as the projection year.
-
-#### Carbon Pricing
-
-| Switch         | Default | Options                                   | Description                                                                        |
-| -------------- | ------- | ----------------------------------------- | ---------------------------------------------------------------------------------- |
-| `--co2price` | `all` | `all`, `cbam`, `domestic`, `none` | Run all three CO2 price configs, only CBAM+CO2, only domestic CO2, or no CO2 price |
-| `--co2-int-src` | `steel-iq` | `steel-iq`, `remind` | CO2 intensities (emission factors) for carbon tax/CBAM/export subsidy: Steel-IQ intensities matching each technology's supply curve (route group and Steel-IQ scenario, 2026 values), or the older REMIND-share-weighted A_7 intensities. Non-default runs get a `_co2int-remind` cache-key suffix. See [model_documentation.md](model_documentation.md#emission-factors-co2-intensities). |
-| `--cbam-basis` | `tech` | `tech`, `import_mix`, `production_mix` | Emission intensity the CBAM and export rebate are charged on: each technology its own (RES exempt); the average of the exporter's shipments to the importer; or the average of the exporter's production. Averaged bases apply one charge per tonne to every technology (RES included) and are solved inside the model. Green-grey(-scrap) runs only. Non-default runs get a `_cbam-imp` / `_cbam-prod` cache-key suffix, so pass the same flag to `--viz` and the `viz_*` CLIs. See [model_documentation.md](model_documentation.md#cbam-basis---cbam-basis). |
-| `--cbam-import-weight` | `0` | float in [0, 1] | With `--cbam-basis tech`: share `W` of the import-average CBAM in a blend with the per-tech one -- every tonne of good e from i to j pays `gap * [(1-W) * ef_e,i + W * ef_imp,ij]`, the export rebate blended alike (`0` = per tech, `1` = `import_mix`). Non-zero weights get a `_cbam-impw<pct>` cache-key suffix. Sweep and diagnostics: `run/run_cbam_mix_sweep.py`, then `run/plot_cbam_mix_sweep.py`. |
-| `--cbam-rebate-import-weight` | same as `--cbam-import-weight` | float in [0, 1] | The export rebate's own import-average weight `W_R`: rebate = `rgap * [(1-W_R) * ef_e,i + W_R * ef_imp,ij]`. A value different from the CBAM weight adds `_cbam-impw<pct>-rbw<pct>` to the cache key. Grid sweep: `run/run_cbam_mix_sweep.py --rebate-weights ...`. |
-
-**How carbon pricing works** (additive per-unit cost; verified against [src/policy.py](../src/policy.py), which matches [docs/model_documentation.md](model_documentation.md)'s formulation):
-
-- **Carbon tax**: `carbon_price_dict[region] = emission_factor[region] * carbon_price[region]` (EUR/t steel). Applied only to fossil production — RES/HBI steel always has `carbon_price_tech["RES", i] = 0`. Added to both the supply price and the domestic price: `psc_e[e,i] = exp_supply_curve(...) + carbon_price_tech[e,i]`, then `pd_e[e,i] = psc_e[e,i] + carbon_price_tech[e,i]`.
-- **Emission factors**: by default (`--co2-int-src steel-iq`) the Steel-IQ intensity of the same route group as the technology's supply curve — fossil `combined` (green-grey, single-fossil) or `fossil_unabated` (green-grey-scrap), scrap `scrap_eaf` — and of the same Steel-IQ scenario as `--grey-supply-source`. Single-tech runs price each technology on its own basis: single-scrap uses the scrap intensity, and single-RES is carbon-exempt.
-- **CBAM** (bilateral border adjustment): `cbam[i,j] = emission_factor[i] * max(0, carbon_price[j] - carbon_price[i])`, with `carbon_price` in EUR/tCO2, applied to imports from an origin `i` with a lower carbon price than the destination `j`. CBAM is only ever computed when carbon tax is also enabled — there's no "CBAM without carbon tax" combination, which is why `--co2price` only exposes `all`/`cbam`/`domestic`/`none`, not a CBAM-only toggle.
-
-#### Export Subsidy
-
-| Switch                   | Default   | Options             | Description                                                                                                                                                                                                                                              |
-| ------------------------ | --------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--export-subsidy`     | `False` | `True`, `False` | Enable/disable export subsidy for fossil steel from CO2-pricing regions. NOTE: only if`--export-subsidy` is mentioned as CLI switch, an export-subsidy is applied. The argument`--export-subsidy True` or `--export-subsidy False` are incorrect |
-| `--export-subsidy-pct` | `1.0`   | Float value         | Percentage of carbon price to use as export subsidy (1.0 = 100%)                                                                                                                                                                                         |
-
-Formula (same `carbon_price_dict` as above): for regions with `carbon_price_dict[region] > 0`, `export_subsidy[region] = carbon_price_dict[region] * export_subsidy_pct`; otherwise `0`.
-
-#### Carbon-Policy Coalition
-
-| Switch          | Default | Options                    | Description |
-| --------------- | ------- | -------------------------- | ----------- |
-| `--coalition` | none    | Region codes, space-separated | Regions that join EUR's carbon-policy regime, e.g. `--coalition NEU CAZ JPN`. |
-
-Each listed region adopts EUR's CO2 price (EUR/tCO2) for every projection year. All instruments are built from that price, so a member is fully integrated:
-- it pays the domestic carbon cost (its own emission factor times EUR's price);
-- it charges CBAM on imports from less-priced regions;
-- with `--export-subsidy`, it rebates exports to less-priced regions.
-
-There is no CBAM or rebate between members and EUR, because their price gap is zero. `--co2price` still applies: `none` switches everything off, and `domestic` keeps only the domestic cost. Works under both `--region-set REMIND` and `ATLAS`. Unknown codes are rejected, and `EUR` itself is ignored.
-
-The members are added to the cache key as `_coal-` plus their two-letter codes, sorted (e.g. `--coalition NEU CAZ` gives `_coal-CA-NE`). A code whose first two letters are shared with another region keeps its full code (ATLAS: CAM/CAN, SAF/SAM). More than 6 members become `_coal<n>-<hash>` to stay under Windows' path-length limit. `--viz` needs the same `--coalition` as the run that produced the cache.
-
-#### Green/Grey Steel Configuration
-
-The model supports data-driven green/grey steel production shares using DRI_Share values from `A_7_CBAM_merged.parquet` (`A_7_CBAM_merged_ATLAS.parquet` under `--region-set ATLAS`). This replaces the fixed 0.5 RES share with scenario/year/region-specific values. For any year before 2050, however, the DRI share is so insignificant, that it does not allow for a robust analysis of the shifts in trade.
-
-| Switch                      | Default      | Options                                      | Description                                                       |
-| --------------------------- | ------------ | -------------------------------------------- | ----------------------------------------------------------------- |
-| `--alpha-green`           | `historic` | `historic`, `homogenous`/`homogeneous` | Use historic alpha values or homogeneous alpha across all regions |
-| `--green-grey-share-mode` | `equal`    | `equal`, `shares`, `single-RES`, `single-fossil`, `single-scrap` | Split demand equally among active technologies, or use A_5b's DRI_Share/BF_BOF_Share/SCRAP_Share data; `single-*` pins one technology's share to 1.0 |
-
-#### PKBudg Scenario Selection
-
-The model supports running different REMIND PKBudg scenarios (PkBudg650 and PkBudg1000) to analyze steel trade under different carbon budget constraints.
-
-| Switch                | Default  | Options                     | Description                                            |
-| --------------------- | -------- | --------------------------- | ------------------------------------------------------ |
-| `--scenario-PkBudg` | `1000` | `650`, `1000`, `both` | Run only PkBudg650, only PkBudg1000, or both scenarios |
-
-##### Examples
-
-- `--scenario-PkBudg 1000`: Run only PkBudg1000 scenario (default, faster execution)
-- `--scenario-PkBudg 650`: Run only PkBudg650 scenario
-- `--scenario-PkBudg both`: Run both PkBudg650 and PkBudg1000 scenarios
-
-#### Default CLI setup
-
-`python run_future_scenarios.py --run-model both --alpha-green historic --projection-years 2035,2040,2050 --co2price all --green-grey-share-mode equal --export-subsidy False --export-subsidy-pct 1.0 --calib-year 2022 --scenario-PkBudg 1000 --all`
-
----
-
-## Common Workflows
-
-### Workflow 1: Quick Model Test (2–5 minutes)
-
-```powershell
-python run/run_future_scenarios.py --run-model green-grey --model
-```
-
-Produces the pickle cache and Excel summary only — no figures (skips the time-consuming visualization stage).
-
-### Workflow 1b: Plastics Projection
-
-```powershell
-python run/run_history_validation.py --good plastics
+# Plastics (validation must have run with --good plastics)
 python run/run_future_scenarios.py --good plastics --co2price none --model
+
+# Redraw the figures of an existing run (same options as the run, plus --viz)
+python run/run_future_scenarios.py --model --viz
+python run/run_future_scenarios.py --viz
 ```
 
-The first command builds the plastics parameter cache; the second projects plastics trade
-(`--run-model green-grey` and `--green-grey-share-mode single-fossil` are the plastics defaults).
-Vary the supply elasticity with `--elasticity-profile eta_s_1.0` / `eta_s_3.0`.
+### Model and technologies
 
-### Workflow 2: Full Analysis (15–30 minutes)
+| Switch | Default | Options | Description |
+|---|---|---|---|
+| `--good` | `steel` | `steel`, `plastics` | Traded good (see [Plastics](#plastics)). |
+| `--run-model` | `green-grey` | `green-grey`, `green-grey-scrap` | 2-tech (fossil, RES) or 3-tech (fossil, RES, scrap-EAF) model. In the 2-tech model the fossil curve is the Steel-IQ `combined` route group (blast furnace and scrap-EAF together); in the 3-tech model it is `fossil_unabated` and scrap gets its own `scrap_eaf` curve. |
+| `--green-grey-share-mode` | `equal` (steel), `single-fossil` (plastics) | `equal`, `shares`, `single-RES`, `single-fossil`, `single-scrap` | Technology demand shares: equal split, REMIND route shares from A_5b, or the whole demand on one technology. `single-scrap` needs `green-grey-scrap`. |
+| `--alpha-green` | `historic` | `historic`, `homogeneous` | Import-origin shares of green steel: the calibrated ones, or equal shares across origins. |
+| `--scrap-cap` / `--no-scrap-cap` | on | | Global cap on scrap-EAF output from REMIND-MFA scrap availability (A_6d). 3-tech model only; capped runs carry `_scap` in the cache key. |
 
-```powershell
-python run/run_future_scenarios.py --run-model green-grey
-```
+With `single-fossil`, the CES nest is collapsed to one technology but the model is otherwise
+the same. Steel single-fossil runs use the Steel-IQ `total` curve (`_gtot` in the cache key),
+which covers all of REMIND's production rather than only the non-DRI part.
 
-Produces model results (cache + Excel), the complete figure set, and diagnostic outputs. (The `--run-model green-grey` selection above has no in-model sensitivity sweep; pass `--run-model single-res`/`single-fossil`/`both` for the single-tech elasticity sweep, or see [Understanding Outputs](#understanding-outputs) for the green-grey calib-year/elasticity-profile sweep tools.)
+### Supply curves
 
-### Workflow 3: Replot Only (1–2 minutes)
+| Switch | Default | Description |
+|---|---|---|
+| `--grey-supply-source` | `steel_iq` | Fossil (and scrap) supply curves. See below. |
+| `--region-set` | `REMIND` | Must match the validation cache. |
 
-After modifying `src/viz_projection.py`, regenerate figures without re-running the solver:
+Sources for `--grey-supply-source`:
 
-```powershell
-python run/run_future_scenarios.py --run-model green-grey --viz
-```
+- `steel_iq`: the Steel-IQ plant-cost fits, `baseline_2026` track, with fits for 2030-2050.
+  Each projection year uses the nearest fit year.
+- `steel_iq-mic3_baseline`, `steel_iq-mic3_policy`, `steel_iq-mic3_policy_notrend`: the
+  `baseline_2026` curves with EUR's plant costs shifted in parallel by the MIC3 (FORECAST
+  industry model) cost changes: the baseline trend, trend plus policy effect, or the policy
+  effect only. All other regions are unchanged, and the CO2 intensities are the
+  `baseline_2026` ones. MIC3's costs include its own route switches, so the shifted fossil
+  curve stands for all EUR steel: use these with `--green-grey-share-mode single-fossil`.
+- `steel_iq-<scenario>`: input-cost sensitivity tracks of the same files: iron-ore
+  (`iron_ore_up5` ... `iron_ore_up50`), coking-coal and coal (`coking_coal_and_coal_up10` ...
+  `_up100`), paired shocks (`combined_iron5_coal10` ... `combined_iron50_coal100`) and
+  minimum-utilisation tracks (`baseline_2026_mu_75`, `_mu_85`, `_mu_95`). The list is
+  `STEEL_IQ_SCENARIOS` in `config/model_settings.py`.
+- `steel_iq-mu75`, `-mu85`, `-mu95`, `-recon`, `-mu85r`: earlier separate fit files, kept for
+  comparison with older runs.
+- `gsct-2015` ... `gsct-2021`: Transition Zero GSCT fits for one year (no scrap-EAF curve;
+  under ATLAS they cover only 12 regions).
 
-This loads the cached results for your **exact** CLI configuration and regenerates figures from them. It must be run with the same `--calib-year`, `--co2price`, `--alpha-green`, `--green-grey-share-mode`, `--scenario-PkBudg`, export-subsidy flags, and elasticity profile as the run that produced the cache — see [Understanding Outputs](#understanding-outputs) for why, and [Troubleshooting](#troubleshooting) if it can't find one.
+Green steel (RES) always uses the TRACE supply curves (A_10a).
 
-### Workflow 4: Compare Technologies
+### Carbon policy
 
-```powershell
-# 2-tech model (RES and fossil together)
-python run/run_future_scenarios.py --run-model green-grey --model
+| Switch | Default | Options | Description |
+|---|---|---|---|
+| `--co2price` | `all` | `all`, `cbam`, `domestic`, `none` | `all` runs three configurations: no CO2 price, domestic CO2 price, and CO2 price with CBAM. The others run one of them. |
+| `--co2price-bound` | `MID` | `LOW`, `MID`, `HIGH`, `MAX` | EU ETS price trajectory (A_8). |
+| `--export-subsidy` | off | flag | Also run each CO2-price configuration with an export rebate for EUR's fossil exports to lower-priced regions. |
+| `--export-subsidy-pct` | `1.0` | float | Share of the CO2-price gap refunded by the rebate. |
+| `--cbam-basis` | `tech` | `tech`, `import_mix`, `production_mix` | Emission intensity the CBAM and the rebate are charged on: each technology its own (RES exempt), the average of the exporter's shipments to the importer, or the average of the exporter's production. The averages are solved inside the model. |
+| `--co2-int-src` | `steel-iq` | `steel-iq`, `remind` | CO2 intensities: Steel-IQ (A_7b, same route group and scenario as the supply curve) or the REMIND-share-weighted A_7 values. |
 
-# 3-tech model (RES, fossil, and scrap-EAF together)
-python run/run_future_scenarios.py --run-model green-grey-scrap --model
+Only EUR carries a CO2 price in the price file. The carbon cost is added per tonne to the
+fossil (and scrap) producer price; RES is exempt. The CBAM on a flow from `i` to `j` is
+`emission_factor[i] * max(0, price[j] - price[i])`, and the export rebate is the mirror image.
+With `--co2price all`, scenario keys get the suffixes `_NO_CO2PRICE`, `_DOMESTIC_CO2PRICE` and
+`_CBAM` (plus `_EXPORTSUBSIDY100` with `--export-subsidy`). See the
+[Model Documentation](model_documentation.md#carbon-pricing-and-cbam-implementation) for the
+formulas.
 
-# Single-tech models separately, for comparison
-python run/run_future_scenarios.py --run-model single-res --model
-python run/run_future_scenarios.py --run-model single-fossil --model
-python run/run_future_scenarios.py --run-model single-scrap --model
-```
+### Calibration year and price basis
 
-Each command writes to its own `outputs/<variant>/future/<bundle>/` folder (`green_grey`,
-`green_grey_scrap`, `single_tech`), so results from every configuration accumulate side by
-side rather than overwriting each other.
+| Switch | Default | Description |
+|---|---|---|
+| `--calib-year` | `2022` | Year whose calibrated parameters the projection starts from: a year (1995-2024), `average-<year>` (3-year smoothed), `average` (smoothed, latest year) or `base` (2015, the validation anchor). 2022 is the most recent year with complete data. |
+| `--calib-price-basis` | `mix_adjusted` (steel), `unit_value` (plastics) | Base-year price per region used in calibration: `unit_value` (observed export unit value), `mix_adjusted_uv`, `mix_adjusted` or `cost`. Every basis except `unit_value` recalibrates the chosen `--calib-year` at run time and needs a specific year. |
+| `--price-wedge-path` | `constant` | `mix_adjusted` only: keep the price wedge constant, or `linear_to_<YYYY>` to fade it out. |
+| `--wedge-avg`, `--wedge-lambda`, `--wedge-benchmark`, `--wedge-form` | off, `1.0`, `mean`, `mult` | `mix_adjusted` variants. |
 
-Multi-tech results land in `outputs/output_no_cet/future/green_grey/cache/`; single-tech results in `outputs/output_no_cet/future/single_tech/cache/` (result keys prefixed `..._SINGLE_RES` / `..._SINGLE_fossil`).
+The price bases and wedge options are explained in
+[Calibration price basis](calibration_price_basis.md).
+
+### Elasticity profiles
+
+| Switch | Default | Description |
+|---|---|---|
+| `--elasticity-profile` | `default` | Named set of elasticities from `config/model_settings.py`. |
+
+Steel (`DEFAULT_ELAS`: `sigma_dom` 6, `sigma_imp` 8, `sigma_tech` 8, `eta_s` 1.2, `eps_d` 0.1)
+has one-at-a-time profiles (`sigma_imp_4/6/8/10`, `sigma_dom_2.5/3.8/4.5/6.0`,
+`sigma_tech_4/6/8/10`) and joint ones (`all_low`, `all_mid`, `all_high`). Plastics
+(`sigma_dom` 3.3, `sigma_imp` 6.6, `eta_s` 2.0) has `eta_s_0.5/1.0/1.5/3.0` and
+`sigma_dom_5.5`. Profiles that change `sigma_imp` or `sigma_dom` need their own validation run
+(see [Validation](#validation-required-before-projections)).
+
+### Scenarios, years and stages
+
+| Switch | Default | Description |
+|---|---|---|
+| `--scenario-PkBudg` | `1000` | REMIND demand scenario: `650`, `1000` or `both`. Steel only; plastics has one scenario. |
+| `--projection-years` | `2035,2040,2050` | Comma-separated years (demand data cover 2025-2070). One year is fastest. |
+| `--model` | | Run the model and write the cache. |
+| `--viz` | | Draw the figures (alone: from the existing cache of the same configuration). |
+| `--all` | | Model and figures (the same as no stage flag). |
+| `--excel` | off | Also write an Excel summary. Its filename is not configuration-specific, so it is overwritten by every run. |
+
+### Plastics
+
+`--good plastics` projects the primary-plastics composite good. Compared with steel:
+
+- demand comes from the remind-mfa plastics fabrication data (A_6c), one `Baseline` scenario;
+- supply is isoelastic around each region's calibrated base point (no cost curves exist), so
+  `--grey-supply-source` does not apply and `--elasticity-profile eta_s_*` varies the supply
+  response;
+- there is no technology split: `--run-model green-grey` with `--green-grey-share-mode single-fossil`;
+- there is no carbon policy yet: `--co2price none` is required, because the CO2 intensities are
+  steel-specific;
+- only `--region-set REMIND` is supported, and results go to `outputs/output_no_cet/future_plastics/`.
+
+See [Plastics Trade Model](model_documentation.md#plastics-trade-model-good-plastics).
 
 ---
 
-## Understanding Outputs
-
-For the default `no_cet` variant, everything is written under `outputs/output_no_cet/future/`:
+## Outputs
 
 ```
-outputs/output_no_cet/future/
-├── green_grey/
-│   └── cache/
-│       ├── future_results_cache_<cache_key>.pkl
-│       ├── future_projections_summary_green_grey.xlsx  # only with --excel (off by default)
-│       └── <cache_key[:40]>_<hash8>/          # one folder per configuration, holds that run's figures
-│           └── *.png
-└── single_tech/
-    ├── cache/                                  # same pattern, bundle_name="single_tech"
-    └── sensitivity_diagnostics_single_tech-<years>.pkl / .csv   # only with --sensitivity
-outputs/run_manifest.csv                         # append-only log of every run's full configuration
+outputs/output_no_cet/
+├── calibration/                    calibration plots (run_history_calibration.py)
+├── validation/                     validation plots + full_results_cache.pkl
+├── validation_plastics/            the same for --good plastics (_ATLAS, __<profile> alike)
+├── future/
+│   ├── green_grey/
+│   │   ├── cache/<cache key>.pkl   one cache per configuration
+│   │   └── cache/<key prefix>_<hash>/   that run's figures
+│   ├── green_grey_scrap/           the same for --run-model green-grey-scrap
+│   └── calib_prices/               recalibration diagnostics per price basis
+└── future_plastics/                plastics runs
+outputs/run_manifest.csv            one row per run with its full configuration
 ```
 
-Green-grey has no in-model sensitivity sweep or diagnostics file — for green-grey sensitivity, generate caches at several `--calib-year`/`--elasticity-profile` values (run `run_history_validation.py --elasticity-profile <name>` first for each `sigma_imp`/`sigma_dom` profile, see [Validation](#2-validation)) and compare them with `run/analyze_policy_sensitivity.py` or `src/viz_carbon_accounting.py`/`src/viz_resource_shuffling.py --mode sensitivity` (see [docs/viz_cli_guide.md](viz_cli_guide.md)).
+The folder name `output_no_cet` dates from an earlier model version and is kept so existing
+caches stay valid.
 
-### Cache file (`.pkl`)
+**Cache key.** The cache filename is built from every option that changes results, for example
 
-The cache filename is **deterministic and configuration-specific** — built from every CLI switch that affects results: `--run-model`, `--co2price`, `--alpha-green`, `--green-grey-share-mode`, export-subsidy state, `--scenario-PkBudg`, projection years, `--calib-year`, the resolved `sigma_dom`/`sigma_imp`/`sigma_tech` elasticity values, `--co2price-bound`, `--grey-supply-source`, and `--region-set`. The latter two are **always** present in the filename (never omitted for being "the default"), specifically so a cache's data source stays legible even after `GREY_SUPPLY_SOURCE_DEFAULT`/`REGION_SET` themselves change in a later version of the code. Example:
+```
+green-grey_all_hist_single-fossil_noexpsdy_1000_2035-2050_cal-22_sdom6.0_simp8.0_stech8.0_CO2-MID_steel-iq-mic3-policy_REMIND_pb-mixw_gtot_grey-steel_iq-mic3_policy.pkl
+```
 
-`future_results_cache_green-grey_cbam_historic_dri_noexportsidy_1000_2050_calib-base_sdom2.5_simp6.0_stech6.0_bound-MID_grey-steel_iq_region-REMIND.pkl`
+Running the same configuration again overwrites its cache. Each cache also stores a `meta`
+dictionary with the full configuration, a timestamp and the git commit, and every run appends
+a row to `outputs/run_manifest.csv`.
 
-Re-running with **identical** settings overwrites the same file rather than creating a new one — intentional, so unchanged configurations don't accumulate duplicate caches. Every value used to build the filename is also stored inside the pickle itself, in a `meta` dict (`{"scenarios_dfs": ..., "sensitivity_results": ..., "meta": {...}}`), along with a run timestamp and git commit hash — so full provenance for any cache file is always recoverable by opening it, without having to decode the filename.
+**Cache contents.** `{"scenarios_dfs": {scenario key: {table name: DataFrame}}, "meta": {...}}`.
+The tables include bilateral flows (`q_ij`, per technology `q_ij_e`), production (`qsc`,
+`qsc_e`), demand (`qdc`, `qd_e`), price indices and EUR/t prices (`pd`, `pm`, `pdc`, `psc_e`,
+`p_ij_e`, `price_per_tonne`), money flows (`money_flows`) and CO2 emissions
+(`co2_emissions`). Quantities are in tonnes, with `_Mt` columns added.
 
-### Figures
+---
 
-The figures folder for a run is derived from the same cache key: truncated to 40 characters plus an 8-character hash of the full key (to stay under Windows' `MAX_PATH`). Figures are saved **flat** inside this folder — there are no `figures_total/`/`figures_green/`/`figures_grey/` subfolders. Technology-specific figures are instead distinguished by filename suffix: `_total`, `_green`, `_grey` (e.g. `Scenarios_Steel_Supply_Trends_green.png`). The full cache key behind any figures folder is always recoverable from the pickle's `meta["cache_key"]` or from `run_manifest.csv`.
+## Plotting and analysis
 
-### Excel summary
+All plotting scripts read saved caches and never run the model. Most take `--run-model`,
+`--year` and a cache path or the options that identify one; run any of them with `--help`.
 
-Off by default — pass `--excel` to write it. Unlike the cache and figures, the Excel summary filename is **not** parameterized by configuration — it is always `future_projections_summary_<bundle_name>.xlsx` (e.g. `future_projections_summary_green_grey.xlsx`), so it would be **overwritten every time you run that bundle**, regardless of which CLI switches you used. Since everything in it is reconstructible from the (configuration-keyed) `.pkl` cache, prefer `--viz` to regenerate figures for a specific run rather than relying on this file. If you do use `--excel` and need to keep output from more than one configuration, copy the file out before rerunning with different settings.
-
-### Region diagnostics (per-region CO2 emissions)
-
-`run_future_scenarios.py` no longer writes a `region_diagnostics.csv` (it was a fixed, non-configuration-keyed filename that every run silently overwrote). The same per-region CO2 data is reconstructed on demand from the `.pkl` cache via `viz_carbon_accounting.build_region_diagnostics_from_cache()` — this is what `python src/viz_carbon_accounting.py` (default `--mode single`) now uses automatically, picking the most recently modified `future_results_cache_*.pkl` if `--input` isn't given.
-
-### `outputs/run_manifest.csv`
-
-Append-only CSV, one row per run, recording: `timestamp`, `cache_key`, `bundle_name`, `calib_year`, `elasticity_profile`, `elasticities`, `alpha_green`, `co2price_mode`, `green_grey_share_mode`, `grey_supply_source`, `scenario_pkbudg`, `projection_years`, `export_subsidy`, `export_subsidy_pct`, `run_model`, `git_commit`, `cache_path`, `figures_dir`. Use it to find or compare past runs without opening every pickle.
+| Script | What it shows |
+|---|---|
+| `run/compare_runs.py` | PDF comparing two or more runs (`--cache a.pkl --cache b.pkl`): global metrics, regional trade, bilateral flows. |
+| `run/plot_trade_and_production_by_region.py` | Imports, exports and production per region: history (validation cache) and projection (a future cache). Default: the latest single-fossil cache; `--good plastics` for plastics. |
+| `run/plot_carbon_revenue_mekko.py` | EU ETS revenue, CBAM revenue and export rebate as a Mekko chart. |
+| `run/plot_trade_mekko.py`, `run/plot_eur_trade_mekko.py` | Trade by region and technology; EUR's imports and exports by partner. |
+| `run/plot_production_share_mekko.py`, `run/plot_demand_production_mekko.py` | Production by region and technology; demand by source and production by use. |
+| `run/plot_production_destinations.py` | Where a region's production goes. |
+| `run/plot_eur_shuffling.py`, `run/plot_cross_price_effects.py` | How EUR's production and trade shift between policies, and why. |
+| `run/plot_market_equilibrium.py` | Supply and demand diagrams for one region's markets. |
+| `src/viz_carbon_accounting.py`, `src/viz_resource_shuffling.py`, `src/viz_resource_shuffling_scrap.py` | CO2 waterfalls and resource-shuffling charts, per run or as calib-year/elasticity sensitivity reports. See the [Visualization CLI Guide](viz_cli_guide.md). |
+| `run/analyze_policy_sensitivity.py` | Runs both of the above for a base configuration and its calib-year/elasticity sweeps. |
+| `run/visualize_calib_year_trade_sweep.py`, `run/check_elasticity_calibyear_grid.py` | Trade flows into a region across calibration years; which sweep caches exist. |
+| `run/build_bilateral_trade_tables.py`, `run/build_preference_share_tables.py` | PDF tables of historical bilateral trade (A_3f) and of the calibrated preference shares (validation cache). |
+| `run/run_inputs_report.py` | PDF report of the model input files in `data/model_inputs/` (written to `outputs/input_report/`). |
 
 ---
 
 ## Troubleshooting
 
-### Excel file cannot be written
+**`--viz` cannot find a cache.** `--viz` looks for the cache of exactly the configuration given
+on the command line. Pass the same options as the run that produced it; the error message lists
+the caches that exist.
 
-**Cause**: File is open in another application (Excel, LibreOffice). The write raises `PermissionError`, which is caught — the run continues, prints a warning, and skips the Excel write rather than failing outright.
+**`No calibration cache at ...`.** Run `run/run_history_validation.py` with the same `--good`,
+`--region-set` and `--elasticity-profile` first.
 
-### `--viz` raises `FileNotFoundError` / figures don't regenerate
+**Paths longer than 260 characters on Windows.** Cache filenames are long. The scripts open
+them with the `\\?\` long-path prefix, but other tools may not; keep the repository close to
+the drive root if this causes problems.
 
-**Cause**: Under the current cache-key scheme (see [Understanding Outputs](#understanding-outputs)), `--viz` looks for a cache file matching your **exact** CLI configuration. If any switch (`--calib-year`, `--co2price`, `--alpha-green`, `--green-grey-share-mode`, `--scenario-PkBudg`, export-subsidy flags, or elasticity profile) differs from the run that produced the cache, `--viz` will not find it — even if a cache exists for a *different* configuration.
-
-**Diagnosis**: The error message lists every cache file actually present in the bundle directory, plus which switches to check.
-
-**Fix**: Either match your CLI switches to an existing cache, or regenerate one: `python run/run_future_scenarios.py --run-model green-grey --model` (with the switches you want), then `--viz`.
+**Excel file cannot be written.** The file is open in another program. The run continues and
+skips the Excel summary.

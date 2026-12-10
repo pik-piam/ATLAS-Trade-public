@@ -1,42 +1,28 @@
-# ATLAS-Trade Documentation
+# ATLAS-Trade
 
-Welcome to the ATLAS-Trade project documentation. This project implements a data processing and validation pipeline for steel trade and production datasets.
+ATLAS-Trade is an Armington-CES trade model for green and grey steel, and for primary
+plastics. It solves bilateral trade flows, production and prices between world regions
+(REMIND's 12 or ATLAS's 27 regions) and is solved as a mixed complementarity problem with
+GAMSPy.
 
-## About ATLAS-Trade
+## What the model does
 
-ATLAS-Trade processes and validates steel trade and production data from multiple sources:
-- **BACI**: Bilateral trade statistics (HS codes)
-- **UNCTAD**: Transport costs and freight rates
-- **WorldSteel**: Steel production data (BOF/EAF breakdown)
-- **GEM/OECD**: Steel capacity data by country and region
-
-## Quick Start
-
-The main validation/orchestration script is located at:
-```
-src/atlas_trade/4_main_validation.py
-```
-
-Individual processing steps are in `src/pre_processing/`:
-- `A_1_processing_regions.py` - Region mapping
-- `A_2a_BACI_bilateral_trade_new.py` - Trade data processing
-- `A_3a_UNCTAD_filtering.py` - Transport costs filtering
-- `A_3b_UNCTAD_aggregation.py` - Transport costs aggregation
-- `A_4_WorldSteel_Steel_Production_data_processing.py` - Production data
-- `A_5_GEM_OECD_Steel_Capacity_data_processing.py` - Capacity data
+- **Calibration** to historical trade (CEPII-BACI), production (worldsteel) and trade costs,
+  for every year from 1995 to 2024, and validation against the observed years.
+- **Projections** with demand from REMIND-MFA, technology-specific supply curves (Steel-IQ for
+  fossil and scrap-EAF steel, TRACE for green steel) and EU carbon-price trajectories.
+- **Policy scenarios**: no CO2 price, a domestic CO2 price, a CBAM, and an export rebate, with
+  the CBAM charged per technology or on average emission intensities.
+- **Steel setups**: 2 technologies (fossil, green), 3 technologies (with scrap-EAF and a
+  global scrap cap), or fossil only (for the MIC3 cost tracks).
+- **Plastics**: the same Armington core for a primary-plastics composite good.
 
 ## Documentation
 
-- **[User Guide](user_guide.md)** - Installation, CLI reference, and how to run the steel trade model (`run/run_future_scenarios.py`)
-- **[Model Documentation](model_documentation.md)** - Mathematical formulation of the model variants (Armington-CES, green/grey CES nesting, CET)
-- **[Climate Club Guide](climate_club_guide.md)** - CLI reference for the climate-club coalition-formation ABM (`run/run_climate_club.py`)
-- **[API Reference](reference.md)** - Function signatures and module documentation for the data pre-processing pipeline
-- **[Configuration](reference.md#configuration-configdefinitionspy)** - Constants and paths in `config/definitions.py`
+- **[User Guide](user_guide.md)**: installation, workflow and every option of the run scripts
+- **[Visualization CLI Guide](viz_cli_guide.md)**: CO2 waterfalls and resource-shuffling reports
+- **[Model Documentation](model_documentation.md)**: mathematical formulation
+- **[Calibration Price Basis](calibration_price_basis.md)**: how base-year prices are set in calibration
 
-## Key Features
-
-- **Modular design**: Each processing step is independent and reusable
-- **Centralized utilities**: Common functions in `src/utils.py`
-- **Domain constants**: HS code mappings and regional definitions in `config/definitions.py`
-- **Type hints**: Full type annotations for better IDE support
-- **Documentation**: Comprehensive docstrings and this reference guide
+Model inputs are produced by
+[ATLAS-Trade_data-pipeline](https://github.com/pik-piam/ATLAS-Trade_data-pipeline-public).

@@ -6,38 +6,24 @@ This document describes the mathematical formulation of the ATLAS trade models i
 
 ---
 
-## Model Variants
+## Model Formulations
 
-The solver routes to three model formulations:
+The solver (`solve_trade_model` in `src/core_equation.py`) has two formulations, selected by the
+`green_grey_nest` driver:
 
-1. **Armington-CES model with Green/Grey(/Scrap) Nesting** (`_solve_trade_model_no_cet`,
-   Model 1 below) -- **the primary model, for multi-technology and single-technology runs
-   alike.** A single-technology run is the same model with one technology's share pinned to 1
-   (`--green-grey-share-mode single-RES|single-fossil|single-scrap`, i.e.
-   `drivers["tech_share_override"]`), so it uses the fitted supply curves and the same demand
-   system as the multi-technology runs.
-2. **Legacy single-technology Armington-CES model** (`_solve_trade_model_no_cet_legacy`, Model 2
-   below) -- the older aggregate formulation without a technology dimension. **Kept only as a
-   backup; it is not the model for single-technology runs and should not be used for them.**
-   Its supply side is a stylised isoelastic curve anchored on base-year output and price; it
-   does not use the fitted supply curves.
-3. **CET Model** (`_solve_trade_model_cet`) - Uses Constant Elasticity of Transformation (CET) on the supply side instead of exogenous supply curves. **Deprecated**: Maintained for backward compatibility but not recommended for new work.
-
-> **Where the legacy model is still called (to be migrated):** `run_future_scenarios.py
-> --run-model single-res|single-fossil|single-scrap` and its single-tech sensitivity sweep
-> still route to `_solve_trade_model_no_cet_legacy` (`green_grey_nest="none"`), and so do
-> `run_history_validation.py` (`VALIDATION_GREEN_GREY_NEST = "none"`) and the
-> benchmark-replication test. For single-technology results, use
-> `--run-model green-grey(-scrap) --green-grey-share-mode single-<tech>` instead.
+1. **Armington-CES model with Green/Grey(/Scrap) Nesting** (`_solve_trade_model_ces`,
+   `green_grey_nest="ces"`, Model 1 below) -- the model for all future projections. It
+   separates steel by technology (`fossil`, `RES` and, in the 3-tech setup, `scrap`). A
+   single-technology run (plastics, the MIC3 steel runs) is the same model with one
+   technology's share pinned to 1 (`--green-grey-share-mode single-RES|single-fossil|single-scrap`,
+   i.e. `drivers["tech_share_override"]`), so it uses the fitted supply curves and the same
+   demand system as the multi-technology runs.
+2. **Aggregate Armington-CES model** (`_solve_trade_model_aggregate`, `green_grey_nest="none"`,
+   Model 2 below) -- one good without a technology dimension and with a stylised isoelastic
+   supply curve. Used for the historical validation (`run/run_history_validation.py`), which
+   solves the observed years without carbon policy.
 
 The model was originally developed for steel and then extended to plastics. The following general sections therefore describe the steel trade model, while a separate section outlines the parameter choices and other specifications for applying the trade model to primary plastics.
-
-### Nesting Configuration
-
-The `green_grey_nest` driver parameter selects the model:
-
-- `"ces"`: the per-technology CES nesting, Model 1 (primary; single-tech via `tech_share_override`)
-- `"none"`, `"original"`, `"legacy"`: the legacy aggregate model, Model 2 (backup only)
 
 ---
 
@@ -56,7 +42,7 @@ The `green_grey_nest` driver parameter selects the model:
 
 ## Common Parameters
 
-Parameters that appear across multiple model variants:
+Parameters that appear in both formulations:
 
 | Name           | Symbol             | Domain | Description                                                      | Models          |
 | -------------- | ------------------ | ------ | ---------------------------------------------------------------- | --------------- |
@@ -68,16 +54,14 @@ Parameters that appear across multiple model variants:
 | `tc`         | $tc_{ij}$        | [i, j] | Ad-valorem transport (+ tariff) rate between regions, applied as $p \cdot (1+tc_{ij})$; sourced from `OECD_transport_ad-valorem`, falling back per-cell to `Ad-valorem freight rate` | All             |
 | `qdc0`       | $QDC0_j$         | [j]    | Base-year consumption quantities (scaled)                        | All             |
 | `pdc0`       | $PDC0_j$         | [j]    | Base-year composite prices                                       | All             |
-| `scale_dem`  |                    | [j]    | Demand scaling factor from drivers                               | CET, No-CET CES |
-| `cbam`       | $cbam_{ij}$      | [i, j] | Carbon Border Adjustment Mechanism parameter                     | CET, No-CET CES |
-| `scale_cost` |                    | [i]    | **DEPRECATED**: Cost scaling factor (replaced by carbon_price_tech) | CET, No-CET CES |
-| `carbon_price` | $carbon_i$    | [i]    | **NEW**: Additive carbon price per region (EUR/t steel)          | CET, No-CET CES |
+| `cbam`       | $cbam_{ij}$      | [i, j] | Carbon Border Adjustment Mechanism parameter                     | All             |
+| `carbon_price` | $carbon_i$    | [i]    | Additive carbon price per region (EUR/t steel)                   | All             |
 
 ---
 
 ## Model 1: Armington-CES with Green/Grey(/Scrap) Nesting
 
-The primary model (`_solve_trade_model_no_cet` with `green_grey_nest="ces"`), for
+The projection model (`_solve_trade_model_ces` with `green_grey_nest="ces"`), for
 multi-technology and single-technology runs alike. It separates steel by production
 technology (`fossil`, `RES` and, when active, `scrap`) and solves a Mixed Complementarity
 Problem (MCP) with the PATH solver. A single-technology run is this same model with one
@@ -323,127 +307,16 @@ Computed after the solve; none of these enter the equations.
 Use the tonnes and EUR/t outputs for physical and per-tonne results; use the price indices
 (`pdc`, `pd`, `pm`, `pm_e`) for welfare and spending.
 
-### HBI market (optional, `--hbi-market`)
-
-Adds a market for HBI upstream of green steel (`drivers["hbi_market"]`, inputs built by
-`src/hbi_market.py`; future runs of green-grey and green-grey-scrap only). It is solved in
-the same MCP as the steel market, with no outer loop.
-
-**Why one HBI curve per region.** TRACE's integrated green-steel curve (product `combined`,
-the RES curve without the HBI market) is exactly its HBI curve (product `hbi`) plus a flat
-EAF conversion cost (product `steel`, 152-169 EUR/t by region), on the same quantity axis
-(1 t HBI per t steel; both use the same electrolyser load). The HBI curve is therefore the
-scarce resource, shared by a region's own green steel and its HBI exports: exporting HBI moves
-the region up the curve that its own green steel uses. The RES supply curve is replaced, not
-kept alongside, so the resource is not counted twice.
-
-With $\kappa$ = `HBI_PER_T_STEEL` (1, as in TRACE), $c^{EAF}_i$ the conversion cost,
-$\tau^H_{ij}$ the HBI trade cost and $s^H$ = `HBI_IMPORT_SURCHARGE` (11 EUR/t), the delivered
-price of HBI from $i$ in $j$ is $c^H_{ij} = PH_i (1+\tau^H_{ij}) + s^H$:
-
-$$
-PH_i = HBI_i(QH_i) \qquad \text{(eq\_hbi\_supply\_<form>, no carbon price)}
-$$
-
-$$
-QH_i = QHD_i + \sum_{j \ne i} QH_{ij} \qquad \text{(eq\_hbi\_mkt)}
-$$
-
-$$
-QHD_j = QHC_j \, \theta_j \left(\frac{PHC_j}{PH_j}\right)^{\sigma^{HD}}, \qquad
-QHM_j = QHC_j \, (1-\theta_j) \left(\frac{PHC_j}{PHM_j}\right)^{\sigma^{HD}} \qquad \text{(eq\_hbi\_ces\_dom, eq\_hbi\_ces\_imp)}
-$$
-
-$$
-PHC_j = \Big(\theta_j \, PH_j^{\,1-\sigma^{HD}} + (1-\theta_j)\, PHM_j^{\,1-\sigma^{HD}}\Big)^{\frac{1}{1-\sigma^{HD}}}, \qquad
-PHM_j = \Big(\sum_{i \ne j} \alpha^H_{ij} \, (c^H_{ij})^{\,1-\sigma^{HM}}\Big)^{\frac{1}{1-\sigma^{HM}}}
-$$
-
-$$
-QH_{ij} = QHM_j \, \alpha^H_{ij} \left(\frac{PHM_j}{c^H_{ij}}\right)^{\sigma^{HM}}
-$$
-
-$$
-QHD_j + \sum_{i \ne j} QH_{ij} = \kappa \, QS_{RES,j} \qquad \text{(eq\_hbi\_tonnes)}
-$$
-
-$$
-PHB_j = \frac{PH_j \, QHD_j + \sum_{i \ne j} c^H_{ij} \, QH_{ij}}{QHD_j + \sum_{i \ne j} QH_{ij}} \qquad \text{(eq\_hbi\_cost)}
-$$
-
-$$
-PS_{RES,i} = c^{EAF}_i + \kappa \, PHB_i \qquad \text{(eq\_supply\_res\_hbi, replaces the RES curve)}
-$$
-
-- $\theta_j$ is steel's calibrated domestic share (`theta_ces`).
-- $\alpha^H_{ij}$, the import shares by origin, are set with `--hbi-alpha` (both
-  `run_future_scenarios.py` and `run_climate_club.py`):
-  - `equal` (default): $1/(n-1)$ for every origin, so costs alone decide where HBI comes from.
-    The neutral choice for a market with no observed trade structure.
-  - `steel`: the run's calibrated steel shares ($\alpha_{ij}$), so HBI trade follows base-year
-    steel trade (cache tag `-asteel`). A sensitivity case: today's large steel exporters
-    (CHA, OAS) supply most HBI, and cheap-HBI regions with little steel trade (MEA) export far
-    less (REMIND 2035, $\sigma^{HM} = 10$: MEA 8 instead of 31 Mt).
-  The shares matter even at high $\sigma^{HM}$: a share ratio $\alpha_i/\alpha_k$ acts like a price
-  factor $(\alpha_i/\alpha_k)^{1/\sigma}$, so a ratio of 300 is still worth 15% at $\sigma = 40$. Shares
-  calibrated to today's (gas-based, 11 Mt) DRI trade were tried and dropped: on the unit-value
-  basis, noisy DRI unit values dominate, and tonnage shares carry today's small DRI market into
-  a future one.
-- $\sigma^{HD}$, $\sigma^{HM}$ are set with `--hbi-sigma-dom` / `--hbi-sigma-imp` (set values tag the
-  cache `-sd<v>` / `-si<v>`), else steel's `sigma_dom` / `sigma_imp`. They don't act separately:
-  $PHM_j$ moves towards the cheapest origin's delivered price as $\sigma^{HM}$ rises, so a higher
-  $\sigma^{HM}$ also lowers the import price the domestic-vs-import nest sees and raises HBI
-  imports at an unchanged $\sigma^{HD}$ (REMIND: HBI trade 77 → 137 Mt in 2035 from
-  $\sigma^{HM}$ = 10 to 40).
-- Both HBI price indices ($PHM_j$, $PHC_j$) are computed in prices relative to a fixed reference
-  price $p^{ref}$ (the mean starting HBI price) and scaled back,
-  $PHM_j = p^{ref} (\sum_i \alpha^H_{ij} (c^H_{ij}/p^{ref})^{1-\sigma^{HM}})^{1/(1-\sigma^{HM})}$. This is
-  identical to the formula above, but keeps the powers near 1; in absolute prices they underflow
-  to 0 for $\sigma^{HM} \geq 20$ and the solve fails.
-- Green steel pays the average price per tonne of HBI it uses ($PHB$), including the freight,
-  tariffs and surcharge paid on imported HBI. With no HBI trade, $PHB_i = PH_i$ and green steel follows
-  the old `combined` curve exactly (tested in `tests/test_hbi_market.py`).
-- $\tau^H_{ij}$: freight (OECD ad-valorem, backfilled from UNCTAD) plus tariff, from A_3f's
-  `driron` category (HS 720310/720390), at the `--calib-year` (or averaged over its 3-year
-  window for `average[-Y]`, as for steel). Pairs or cells without DRI data get the median
-  rate (freight and tariff separately). Many ATLAS pairs are filled this way.
-- $s^H$: a flat surcharge per tonne of imported HBI used (`--hbi-import-surcharge`, default
-  11 EUR/t; a non-default value tags the cache `_hbi-s<value>`). It is part of the delivered
-  price, so it shifts the choice towards own HBI and adds to the cost of green steel made from
-  imported HBI. Not scaled by the calibration price wedge.
-- The bilateral flows $QH_{ij}$ are not model variables: the closed form above is substituted
-  into `eq_hbi_mkt`, `eq_hbi_tonnes` and `eq_hbi_cost`. Same equilibrium, $n(n-1)$ fewer rows,
-  which keeps ATLAS green-grey (2,187 rows with the HBI market) within the 2,500-row PATH limit
-  of the current license. ATLAS green-grey-scrap stays over it, with or without the HBI market.
-- The calibration price wedge (`--calib-price-basis mix_adjusted`) scales the HBI curve and
-  $c^{EAF}$ alike, as it scales the `combined` curve.
-
-| Equation | ↔ Variable |
-| -------- | ---------- |
-| `eq_hbi_supply_<form>` | `ph` |
-| `eq_hbi_mkt` | `qh` |
-| `eq_hbi_ces_dom`, `eq_hbi_ces_imp` | `qhd`, `qhm` |
-| `eq_hbi_pc_def`, `eq_hbi_pm_def` | `phc`, `phm` |
-| `eq_hbi_tonnes` | `qhc` |
-| `eq_hbi_cost` | `phb` |
-| `eq_supply_res_hbi` | `psc_e` (RES) |
-
-Reporting: `hbi` (per region: green steel, HBI used/own/imported/exported/produced,
-`own_hbi_share`, `hbi_price`, `hbi_cost`, import prices, `c_eaf`) and `qh_ij` (bilateral HBI
-flows with producer and delivered prices). `run/plot_hbi_market.py --cache <*_hbi.pkl>` plots
-the regional split of green steel by HBI origin, with HBI exports.
-
 ---
 
-## Model 2: Legacy Single-Technology Armington-CES (Aggregate Only) -- backup only
+## Model 2: Aggregate Armington-CES (history validation)
 
-The older formulation with no technology differentiation (`_solve_trade_model_no_cet_legacy`).
-**It is kept as a backup and is not to be used for single-technology runs**: those run in
-Model 1 with one technology's share pinned to 1 (see *Model Variants*). Its supply side
-(`eq_supply`, an isoelastic curve anchored on base-year output and price) does not use the
-fitted supply curves. With exogenous demand it uses the same tonnage closure as Model 1
-(`eq_tonnes ⊥ qdc`: domestic sales + imported tonnes = demand). The equations below are
-otherwise kept for reference.
+The formulation without technology differentiation (`_solve_trade_model_aggregate`,
+`green_grey_nest="none"`), used by `run/run_history_validation.py` to solve the observed years
+with fixed calibrated parameters. Its supply side (`eq_supply`, an isoelastic curve anchored on
+base-year output and price) does not use the fitted supply curves. With exogenous demand it
+uses the same tonnage closure as Model 1 (`eq_tonnes ⊥ qdc`: domestic sales + imported tonnes =
+demand).
 
 ### Parameters
 
@@ -564,7 +437,7 @@ $$
 q_{ij} = qm_j \cdot \alpha_{imp,ij} \cdot \left( \frac{pm_j + \epsilon}{pd_i \cdot (1 + tc_{ij}) + cbam_{ij} + \epsilon} \right)^{\sigma_{imp}} \quad \text{for} \quad i \ne j
 $$
 
-### MCP Matching (Legacy)
+### MCP Matching (Model 2)
 
 | Equation       | ↔ Variable | Description         |
 | -------------- | ----------- | ------------------- |
@@ -580,190 +453,43 @@ $$
 
 ---
 
-## Model 3: CET (Constant Elasticity of Transformation)
+## Calibration
 
-### Parameters
+The share parameters are backed out from one base year's data in the aggregate (single-good)
+model (`src/parameters.py::calibrate_model_params`) and then used for every technology in the
+projections: preferences attach to the origin region, not to the technology, so green steel
+made in EUR inherits EUR's preference weight. The historical data are, implicitly, fossil-steel
+data, which is why only a one-good model is calibrated.
 
-| Name          | Symbol             | Domain         | Description                                                    |
-| ------------- | ------------------ | -------------- | -------------------------------------------------------------- |
-| `sig_cet`   | $\sigma^{CET}$   | Scalar         | CET substitution elasticity between domestic and export supply |
-| `eta_sup`   | $\eta^{S}$       | Scalar         | Supply elasticity parameter                                    |
-| `theta_cet` | $\theta^{CET}_i$ | [i]            | Domestic-export preference share (CET)                         |
-| `qsc0`      | $QSC0_i$         | [i]            | Base-year production quantities (scaled)                       |
-| `psc0`      | $PSC0_i$         | [i]            | Base-year supply prices                                        |
-| `exp_scale` | $scale_i$        | [r_exp_supply] | Exponential supply curve scale parameter                       |
-| `exp_rate`  | $rate_i$         | [r_exp_supply] | Exponential supply curve rate parameter                        |
+| Quantity | Symbol | Source |
+|---|---|---|
+| Bilateral trade | $q_{ij}$ | CEPII-BACI, outlier-corrected (A_3f), `HS72_core` |
+| Production | $qsc_i$ | worldsteel crude-steel production (A_4) |
+| Domestic sales | $qd_j$ | production minus exports |
+| Reference price | $P0_i$ | export unit value, or the price basis chosen by `--calib-price-basis` (see [calibration_price_basis.md](calibration_price_basis.md)) |
+| Trade costs | $tc_{ij}$ | ad-valorem freight (OECD/UNCTAD) plus tariffs |
 
-### Variables
-
-| Name     | Symbol      | Domain | Type           | Description                                      |
-| -------- | ----------- | ------ | -------------- | ------------------------------------------------ |
-| `pd`   | $P^{D}_i$ | [i]    | Positive       | Domestic price                                   |
-| `pe`   | $P^{E}_i$ | [i]    | Positive       | Export price                                     |
-| `psc`  | $PSC_i$   | [i]    | Positive       | Aggregate supply price                           |
-| `pm`   | $PM_j$    | [j]    | Positive       | Import price                                     |
-| `pdc`  | $PDC_j$   | [j]    | Positive       | Composite good price                             |
-| `qsc`  | $QSC_i$   | [i]    | Positive       | Quantity produced                                |
-| `qd`   | $QD_j$    | [j]    | Positive       | Domestic demand quantity                         |
-| `qe`   | $QE_i$    | [i]    | Positive       | Export quantity                                  |
-| `qm`   | $QM_j$    | [j]    | Positive       | Import quantity                                  |
-| `qdc`  | $QDC_j$   | [j]    | Positive/Param | Total composite demand (exogenous or endogenous) |
-| `q_ij` | $Q_{ij}$  | [i, j] | Positive       | Bilateral trade flow                             |
-
-### Equations
-
-#### Supply Side
-
-**Exponential Supply (for regions with exp curves):**
-
-```
-eq_qsc_sup_exp[i]:  psc[i] = exp_scale[i] * scale_cost[i] * exp(exp_rate[i] * (qsc[i] / 1e6))
-```
+Calibration inverts the demand system at the observed tonnes and the reference prices:
 
 $$
-psc_i = \text{exp\_scale}_i \cdot \text{scale\_cost}_i \cdot \exp\left( \text{exp\_rate}_i \cdot \frac{qsc_i}{10^6} \right)
+\alpha_{ij} = \frac{q_{ij}}{QM_j}\left(\frac{p_{ij}}{PM_j}\right)^{\sigma^{IMP}}, \qquad
+\frac{\theta_j}{1-\theta_j} = \frac{qd_j}{QM_j}\left(\frac{pd_j}{PM_j}\right)^{\sigma^{CES}},
+\qquad p_{ij} = P0_i\,(1 + tc_{ij}).
 $$
 
-**Power Supply (for regions without exp curves):**
-
-```
-eq_qsc_sup_pow[i]:  qsc[i] = qsc0[i] * ((psc[i] / (psc0[i] * scale_cost[i])) ^ eta_sup)
-```
-
-$$
-qsc_i = qsc0_i \cdot \left( \frac{psc_i}{psc0_i \cdot \text{scale\_cost}_i} \right)^{\eta_{sup}}
-$$
-
-#### CET Nesting
-
-**CET Price Aggregator:**
-
-```
-eq_psc_def[i]:  psc[i] = (θ_cet[i] * pd[i]^(1+σ_cet) + (1-θ_cet[i]) * pe[i]^(1+σ_cet))^(1/(1+σ_cet))
-```
-
-$$
-psc_i = \left( \theta_{cet,i} \cdot pd_i^{1+\sigma_{cet}} + (1-\theta_{cet,i}) \cdot pe_i^{1+\sigma_{cet}} \right)^{\frac{1}{1+\sigma_{cet}}}
-$$
-
-**Export Quantity (CET):**
-
-```
-eq_cet_qe[i]:  qe[i] = (1 - θ_cet[i]) * qsc[i] * ((pe[i] + ε) / (psc[i] + ε)) ^ σ_cet
-```
-
-$$
-qe_i = (1 - \theta_{cet,i}) \cdot qsc_i \cdot \left( \frac{pe_i + \epsilon}{psc_i + \epsilon} \right)^{\sigma_{cet}}
-$$
-
-**Domestic Quantity (CET):**
-
-```
-eq_cet_qd[i]:  qd[i] = θ_cet[i] * qsc[i] * ((pd[i] + ε) / (psc[i] + ε)) ^ σ_cet
-```
-
-$$
-qd_i = \theta_{cet,i} \cdot qsc_i \cdot \left( \frac{pd_i + \epsilon}{psc_i + \epsilon} \right)^{\sigma_{cet}}
-$$
-
-**Export Sum:**
-
-```
-eq_qe_sum[i]:  qe[i] = Σ[j≠i] q_ij[i, j]
-```
-
-$$
-qe_i = \sum_{j \ne i} q_{ij}
-$$
-
-#### Demand Side
-
-**Composite Price (CES):**
-
-```
-eq_pdc_def[j]:  pdc[j] = (θ_ces[j] * pd[j]^(1-σ_ces) + (1-θ_ces[j]) * pm[j]^(1-σ_ces))^(1/(1-σ_ces))
-```
-
-$$
-pdc_j = \left( \theta_{ces,j} \cdot pd_j^{1-\sigma_{ces}} + (1-\theta_{ces,j}) \cdot pm_j^{1-\sigma_{ces}} \right)^{\frac{1}{1-\sigma_{ces}}}
-$$
-
-**Total Demand:**
-
-```
-eq_qdc_dem[j]:  qdc[j] = qdc0[j] * scale_dem[j] * ((pdc[j] / (pdc0[j] + ε)) ^ (-ε_dem))
-```
-
-$$
-qdc_j = qdc0_j \cdot \text{scale\_dem}_j \cdot \left( \frac{pdc_j}{pdc0_j + \epsilon} \right)^{-\epsilon_{dem}}
-$$
-
-**Domestic Demand (CES):**
-
-```
-eq_ces_dom[j]:  qd[j] = qdc[j] * θ_ces[j] * ((pdc[j] + ε) / (pd[j] + ε)) ^ σ_ces
-```
-
-$$
-qd_j = qdc_j \cdot \theta_{ces,j} \cdot \left( \frac{pdc_j + \epsilon}{pd_j + \epsilon} \right)^{\sigma_{ces}}
-$$
-
-**Import Demand (CES):**
-
-```
-eq_ces_imp[j]:  qm[j] = qdc[j] * (1 - θ_ces[j]) * ((pdc[j] + ε) / (pm[j] + ε)) ^ σ_ces
-```
-
-$$
-qm_j = qdc_j \cdot (1 - \theta_{ces,j}) \cdot \left( \frac{pdc_j + \epsilon}{pm_j + \epsilon} \right)^{\sigma_{ces}}
-$$
-
-#### Trade
-
-**Import Price:**
-
-```
-eq_pm_def[j]:  pm[j] = (Σ[i≠j] α_imp[i,j] * (pe[i] * (1 + tc[i,j]) + cbam[i,j] + ε)^(1-σ_imp))^(1/(1-σ_imp))
-```
-
-$$
-pm_j = \left( \sum_{i \ne j} \alpha_{imp,ij} \cdot (pe_i \cdot (1 + tc_{ij}) + cbam_{ij} + \epsilon)^{1-\sigma_{imp}} \right)^{\frac{1}{1-\sigma_{imp}}}
-$$
-
-**Bilateral Trade:**
-
-```
-eq_qij_dem[i,j] (i≠j):  q_ij[i,j] = qm[j] * α_imp[i,j] * ((pm[j] + ε) / (pe[i] * (1 + tc[i,j]) + cbam[i,j] + ε)) ^ σ_imp
-```
-
-$$
-q_{ij} = qm_j \cdot \alpha_{imp,ij} \cdot \left( \frac{pm_j + \epsilon}{pe_i \cdot (1 + tc_{ij}) + cbam_{ij} + \epsilon} \right)^{\sigma_{imp}} \quad \text{for} \quad i \ne j
-$$
-
-### MCP Matching
-
-| Equation           | ↔ Variable | Description                |
-| ------------------ | ----------- | -------------------------- |
-| `eq_psc_def`     | `psc`     | Supply price determination |
-| `eq_cet_qe`      | `pe`      | Export price (CET)         |
-| `eq_cet_qd`      | `pd`      | Domestic price (CET)       |
-| `eq_qe_sum`      | `qe`      | Export quantity            |
-| `eq_pdc_def`     | `pdc`     | Composite price            |
-| `eq_ces_dom`     | `qd`      | Domestic demand            |
-| `eq_ces_imp`     | `qm`      | Import demand              |
-| `eq_pm_def`      | `pm`      | Import price               |
-| `eq_qij_dem`     | `q_ij`    | Bilateral trade flows      |
-| `eq_qsc_sup_exp` | `qsc`     | Exponential supply         |
-| `eq_qsc_sup_pow` | `qsc`     | Power supply               |
-| `eq_qdc_dem`     | `qdc`     | Total demand               |
+The calibration runs for every year from `CALIB_YEAR_MIN` to `CALIB_YEAR_MAX` (1995-2024),
+both for single years and as a 3-year rolling average (smoothed shares and trade costs, actual
+levels). Future runs pick one with `--calib-year` (default 2022, `FUTURE_BASE_CALIB_YEAR`).
+Because $\alpha$ and $\theta$ depend on $\sigma^{IMP}$ and $\sigma^{CES}$, an elasticity profile
+that changes either needs its own calibration (`run_history_validation.py --elasticity-profile`).
 
 ---
 
 ## Output Structure
 
-All models return a dictionary with the following keys:
+Both formulations return a dictionary with the following keys:
 
-### Common Outputs (All Models)
+### Common Outputs
 
 - `status`: Solver exit status
 - `q_ij`: Bilateral trade flows (DataFrame with columns: i, j, quantity)
@@ -779,12 +505,12 @@ All models return a dictionary with the following keys:
 - `carbon_policy`: Dictionary with carbon_price, cbam_matrix, and emission_factors
 - `co2_emissions`: Dictionary with by_region (MtCO2), global (MtCO2), and unit info
 
-### CET-Specific Outputs
+### Aggregate-Model Outputs (Model 2)
 
-- `pe`: Export prices (DataFrame with columns: i, price_exp)
+- `pe`: Export price, equal to the domestic price `pd` (DataFrame with columns: i, price_exp); used by the validation plots
 - `qe`: Export quantities (DataFrame with columns: i, export_vol)
 
-### No-CET CES Nesting Outputs
+### CES-Nest Outputs (Model 1)
 
 - `qsc_e`: Per-technology production (DataFrame with columns: e, region, production_e)
 - `qd_e`: Per-technology domestic demand (DataFrame with columns: e, region, q_dom_e)
@@ -867,8 +593,8 @@ residual = qm_e[e,j] - Σ[i≠j] q_ij_e[e,i,j]
 
 | Mode       | Description                                           | Use Case                                     |
 | ---------- | ----------------------------------------------------- | -------------------------------------------- |
-| `"ces"`  | Full CES nesting with green/RES and fossil separation | Multi-technology and single-technology runs (single-tech via `tech_share_override`) |
-| `"none"` | Legacy aggregate model (Model 2)                      | Backup only; not for single-technology runs  |
+| `"ces"`  | Full CES nesting with green/RES and fossil separation | All future projections (single-tech via `tech_share_override`) |
+| `"none"` | Aggregate model (Model 2)                             | History validation                           |
 
 ### Alpha Green Mode
 
@@ -876,13 +602,6 @@ residual = qm_e[e,j] - Σ[i≠j] q_ij_e[e,i,j]
 | ---------------------------------- | ------------------------------------------- |
 | `"historic"`                     | Use historical alpha values from input data |
 | `"homogenous"`/`"homogeneous"` | Equal shares across all origins             |
-
-### Variant Selection
-
-| Variant      | Function                      | Description                              |
-| ------------ | ----------------------------- | ---------------------------------------- |
-| `"cet"`    | `_solve_trade_model_cet`    | CET with domestic-export transformation  |
-| `"no_cet"` | `_solve_trade_model_no_cet` | No CET, with optional green/grey nesting |
 
 ### Green/Grey (/Scrap) Share Mode
 
@@ -936,10 +655,9 @@ python run/run_future_scenarios.py --run-model green-grey-scrap --model --green-
 Also selectable: `"single-RES"`/`"single-fossil"`/`"single-scrap"` -- these pin one
 technology's share to 1.0 (the rest to 0.0) via `drivers["tech_share_override"]`
 (a per-tech dict), collapsing the CES nest to a single technology while keeping every
-active tech structurally present in `e`. **This is the way to run single-technology
-scenarios.** (`--run-model single-res` etc. currently still route to the legacy aggregate
-model, Model 2, which is a backup and should not be used for single-technology results --
-see *Model Variants*.) `"single-scrap"` requires `--run-model green-grey-scrap`, since
+active tech structurally present in `e`. This is how single-technology scenarios are run
+(plastics, and the MIC3 steel runs with `--grey-supply-source steel_iq-mic3_<track>`).
+`"single-scrap"` requires `--run-model green-grey-scrap`, since
 scrap is only a structurally active technology in that bundle.
 
 **Impact on Model**:
@@ -957,17 +675,12 @@ described under [Emission factors (CO2 intensities)](#emission-factors-co2-inten
 
 ## Model Selection Guide
 
-| Use Case                          | Recommended Variant | Nesting Mode |
-| --------------------------------- | ------------------- | ------------ |
-| Future projections (multi-tech)   | no_cet              | ces          |
-| Single-technology runs            | no_cet              | ces + `--green-grey-share-mode single-<tech>` |
-| Sensitivity analysis (sigma_tech) | no_cet              | ces          |
-| Historical validation (current)   | no_cet              | none (legacy model; to be migrated) |
-
-The legacy aggregate model (`green_grey_nest="none"`) is a backup and is not recommended for
-any new single-technology work.
-
-**Note**: The CET variant (`cet`) is deprecated and not recommended for new work. Use `no_cet` with `green_grey_nest="ces"` for multi-technology analysis instead.
+| Use Case                          | Nesting Mode |
+| --------------------------------- | ------------ |
+| Future projections (multi-tech)   | `ces` |
+| Single-technology runs (plastics, MIC3) | `ces` + `--green-grey-share-mode single-<tech>` |
+| Sensitivity analysis (sigma_tech) | `ces` |
+| Historical validation             | `none` (Model 2) |
 
 ---
 
@@ -996,24 +709,10 @@ The model implements **additive per-unit carbon pricing** for fossil steel produ
 - Applied to imports when importing region `j` has higher carbon price than exporting region `i`
 - Integrated into import price calculations in trade equations
 
-### Carbon-policy coalition (`--coalition`)
-
-Each region $r$ in the coalition $C$ adopts EUR's CO2 price: $p_r := p_{EUR}$ for all $r \in C$
-(`policy._resolve_carbon_prices`, before any instrument is computed). Every instrument then
-follows from the formulas above and below without further change:
-
-- domestic carbon cost: $ef_{e,r} \cdot p_{EUR}$
-- CBAM on imports from less-priced regions
-- export rebate on exports to less-priced regions
-- the averaged-basis gaps
-
-For $i, j \in C \cup \{EUR\}$, $gap_{ij} = 0$, so members trade with each other free of CBAM and
-rebate, as within the EU.
-
 ### CBAM basis (`--cbam-basis`)
 
-Which emission intensity the CBAM (and the export rebate) is charged on. Green/grey(/scrap)
-model only; a single-technology solve has one good, so every basis equals `tech` there.
+Which emission intensity the CBAM (and the export rebate) is charged on (Model 1; the
+aggregate validation model has one good and no carbon policy).
 
 | Basis | Charge per tonne of tech $e$ shipped $i \to j$ | RES |
 |---|---|---|
@@ -1056,38 +755,13 @@ technology that `tech_share_override` keeps out of every import nest carries no 
 
 **Reporting.** `carbon_policy["cbam_tech"]` / `["export_subsidy_tech"]`
 ($\{(e,i,j): \text{EUR/t}\}$) hold what was actually charged under any basis, and
-`carbon_policy["cbam_ef_avg"]` holds the solved averages. `p_ij_e`, `money_flows` and
-`club_payoff` use the charged values; `cbam_matrix*` remain the per-tech reference values.
-
-**Blend of the per-tech and the import-average CBAM (`--cbam-import-weight W`).** With the
-`tech` basis, a weight $w \in [0, 1]$ mixes the two charges:
-
-$$
-cbam_{e,ij} = gap_{ij} \left[(1 - w)\, ef_{e,i} + w\, \overline{ef}^{imp}_{ij}\right],
-$$
-
-and the export rebate the same way. $w = 0$ is the `tech` basis, $w = 1$ equals
-`import_mix`. In the solver the per-tech parameters are scaled by $(1 - w)$ and
-$w \cdot gap_{ij} \cdot \overline{ef}^{imp}_{ij}$ is added, with $\overline{ef}^{imp}_{ij}$ solved as
-for `import_mix` (same equation, bounds and two-stage solve). Cache keys get
-`_cbam-impw<pct>`, cache meta and `carbon_policy` record `cbam_import_weight`.
-
-The export rebate can take its own weight $w_r$ (`--cbam-rebate-import-weight`, default
-$w_r = w$): $rebate_{e,ij} = rgap_{ij} [(1 - w_r)\, ef_{e,i} + w_r\, \overline{ef}^{imp}_{ij}]$,
-with $\overline{ef}^{imp}_{ij}$ here the mix of EUR's own exports to $j$. In the solver both
-weights scale their gap parameter ($w \cdot gap$, $w_r \cdot rgap$) inside the common wedge
-$\overline{ef}^{imp}_{ij}(w\, gap_{ij} - w_r\, rgap_{ij})$. Unequal weights get the cache-key tag
-`_cbam-impw<pct>-rbw<pct>`; `run_cbam_mix_sweep.py --rebate-weights` runs a $w \times w_r$ grid
-(equal-weight points reuse the 1-D sweep's caches) and `plot_cbam_mix_sweep.py
---rebate-weights` plots its CBAM + export-rebate results as line families.
-`run/run_cbam_mix_sweep.py` runs a sweep over $w$; `run/plot_cbam_mix_sweep.py` plots global
-CO2, green imports to EUR, green production (global/EUR/non-EUR), the EUR / non-EUR
-resource-shuffling changes vs DOMESTIC and the shuffling factor against $w$.
+`carbon_policy["cbam_ef_avg"]` holds the solved averages. `p_ij_e` and `money_flows` use the
+charged values; `cbam_matrix*` remain the per-tech reference values.
 
 ### Emission factors (CO2 intensities)
 
-Selected with `--co2-int-src` (`run_future_scenarios.py`, `run_climate_club.py` and the
-`viz_*` sensitivity CLIs; default `steel-iq`):
+Selected with `--co2-int-src` (`run_future_scenarios.py` and the `viz_*` sensitivity CLIs;
+default `steel-iq`):
 
 - **`steel-iq`** (default): Steel-IQ plant-level intensities from
   `A_7b_steel_iq_CO2_intensity_{REMIND,ATLAS}_{route_group}.parquet`. Each technology uses the
@@ -1095,10 +769,8 @@ Selected with `--co2-int-src` (`run_future_scenarios.py`, `run_climate_club.py` 
 
   | Setup | Fossil | Scrap-EAF | RES |
   |---|---|---|---|
-  | green-grey, single-fossil | `combined` | – | 0 |
-  | green-grey-scrap, climate club `--include-scrap` | `fossil_unabated` | `scrap_eaf` | 0 |
-  | single-scrap | – | `scrap_eaf` | – |
-  | single-RES | – | – | 0 |
+  | green-grey (incl. `--green-grey-share-mode single-fossil`) | `combined` | – | 0 |
+  | green-grey-scrap | `fossil_unabated` | `scrap_eaf` | 0 |
 
   A `steel_iq-<scenario>` grey supply source (e.g. `steel_iq-iron_ore_up10`) selects the
   intensities of that same scenario (`mode = "steel-iq_<scenario>"`). Only the 2026 snapshot
@@ -1140,30 +812,6 @@ When `--co2price all` is used, scenario names include suffixes for each of the t
 - `Baseline_CBAM`: Full carbon pricing with CBAM border adjustment
 
 This allows for direct comparison of results with and without carbon policy impacts. When `--co2price cbam`/`domestic`/`none` is used instead, scenario names carry no suffix.
-
-### Mathematical Changes from Previous Version
-
-**Before (Multiplicative - DEPRECATED):**
-```
-# ❌ OLD: Multiplicative cost scaling
-effective_cost_scale[i] = 1.0 * (1.0 + carbon_cost[i] / PSC0[i])
-psc_e[e,i] = exp_supply_curve(...) * scale_cost_tech[e,i]  # scale_cost_tech included carbon cost multiplier
-```
-
-**After (Additive - CURRENT):**
-```
-# ✅ NEW: Additive per-unit carbon cost
-carbon_price_tech["fossil", i] = emission_factor[i] * carbon_price[i]  # EUR/t steel
-carbon_price_tech["RES", i] = 0.0  # No carbon cost for RES
-
-# Additive implementation
-psc_e[e,i] = exp_supply_curve(...) + carbon_price_tech[e,i]
-pd_e[e,i] = psc_e[e,i] + carbon_price_tech[e,i]
-```
-
-This change ensures that carbon costs are applied as **per-unit additive costs** rather than **ad-valorem (percentage) markups**, which is more economically realistic for carbon pricing.
-
----
 
 ## Plastics Trade Model (`--good plastics`)
 
@@ -1212,16 +860,15 @@ so `--elasticity-profile eta_s_1.0` genuinely changes the supply response.
 
 ### No technology differentiation
 
-Plastics has no green/grey split. Rather than falling back to the older single-technology
-aggregate model, plastics projections keep the full-featured green/grey CES nest and **collapse it
+Plastics has no green/grey split. Plastics projections keep the full-featured green/grey CES
+nest and **collapse it
 to a single technology** everywhere via `drivers["tech_share_override"]`
 (`--green-grey-share-mode single-fossil` -> `{"fossil": 1.0, "RES": 0.0}`). All demand and
 production therefore sit in one technology bucket while every feature of the CES-nest model
 (bilateral per-tech flows, price aggregators, diagnostics, reporting) stays available.
 
-`--run-model` is restricted to `green-grey` for plastics: the `single-*`/`both` bundles build
-demand from REMIND technology shares (A_5b) and `green-grey-scrap` needs scrap-EAF curves -
-neither exists for plastics.
+`--run-model` is restricted to `green-grey` for plastics: `green-grey-scrap` needs scrap-EAF
+curves, which do not exist for plastics.
 
 ### Carbon pricing and CBAM: not yet applicable
 

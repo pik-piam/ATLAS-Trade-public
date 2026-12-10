@@ -1,8 +1,9 @@
-# Calibration price basis: three options for heterogeneous base-year prices
+# Calibration price basis
 
-Working document, branch `calib-price-basis` (model) and `a3h-export-mix-index` (data pipeline).
-Written 2026-10-14. Implements and compares the fix for problem R3 in
-[model_review_and_fix_plan.md](model_review_and_fix_plan.md) (section 3.1).
+How the base-year price of each region is chosen when the demand side is calibrated
+(`--calib-price-basis` in `run/run_future_scenarios.py`, code in `src/calib_prices.py`).
+The default for steel is Option 2 (`mix_adjusted`); plastics, which has no supply cost
+curves, always uses the observed unit value (`unit_value`).
 
 ---
 
@@ -31,7 +32,7 @@ Until now:
   (about 420 to 610 EUR/t).
 
 At sigma = 8 this mismatch dominates the projections: with no carbon price, EUR and USA
-become large net exporters and MEA's domestic production collapses (R3, R10).
+become large net exporters and MEA's domestic production collapses.
 
 The three options below replace the calibration price. All three keep the calibration year
 (2022), recalibrate alpha, theta and PM0 at run time, and leave the model equations
@@ -112,58 +113,13 @@ B is cheap purely because of its mix.
   own price, so the region looks "average" for it. Quality differences inside an HS6
   code remain in `price_idx`.
 
-#### (b) Fixed-effects regression (diagnostic, not used by the options)
+#### (b) Fixed-effects regression (diagnostic only)
 
-Per year, on cells of exporter country o x importer country d x HS6 product h (at least
-10 t per cell, about 55,000 cells), weighted by tonnes:
-
-```
-ln uv_odh = mu + gamma_o + delta_h + zeta_d + e_odh
-```
-
-- `delta_h`: product effect (rebar is cheap, electrical sheet expensive);
-- `zeta_d`: destination effect (some markets pay more for the same product);
-- `gamma_o`: the exporter's price level **for the same product in the same market**.
-
-**Estimation.** Weighted alternating projections: starting from zero, each set of
-effects is repeatedly set to the tonnage-weighted mean residual of its cells, given the
-other two, until no effect changes by more than 1e-9 (at most 2,000 rounds; every year
-converged). This gives the same solution as least squares with three sets of dummies,
-without building a 55,000 x 600 dummy matrix. Country effects are then averaged to
-regions (weighted by the country's tonnes) and normalised so the tonnage-weighted average
-region is 1 in each year. Two versions are stored: `fe_all` (all products in scope) and
-`fe_carbon` (carbon-steel grades only, HS 7206-7217, which avoids stainless/alloy coding
-issues such as boron-alloyed carbon steel declared as alloy). R² is 0.68 to 0.70
-(`fe_all`) and 0.57 to 0.68 (`fe_carbon`) in 2019 to 2023.
-
-**How it relates to the shift-share.** Both compare a region's prices with others' prices
-for the same HS6 product. The regression differs in three ways:
-
-1. it also removes the **destination** effect;
-2. it works on country-level bilateral cells, not region totals, so a region's effect is
-   the tonnage-weighted average of its countries' effects;
-3. it averages in logs (geometric), the shift-share in levels (arithmetic).
-
-Without destination effects, `gamma_o` and `ln price_idx` would measure nearly the same
-thing; the difference between the two is mainly the destination effect.
-
-**How it is used.**
-
-1. **Not in calibration.** No option reads `fe_all` or `fe_carbon`. Options 1 and 2 use
-   `price_idx_hs6`, by design: the aim was to filter out only the product mix and keep
-   exporter pricing and destination choice in the price, because the model prices each
-   exporter's steel at one regional price for all destinations, and the realised average
-   price includes where it sells.
-2. **As a diagnostic of what remains in `price_idx`.** The ratio `price_idx / fe` shows how
-   much of a region's mix-adjusted premium comes from its destination markets. For example
-   CAZ: 1.16 vs 1.07 (it sells largely into the high-price US market); EUR: 1.23 vs 1.17.
-3. **As a cross-check of interpretation.** Where `fe_carbon` is close to `price_idx`, the
-   remaining premium is not an artefact of stainless/alloy coding or of destinations, but
-   a genuine exporter price level (USA: 1.31 vs 1.34 in every year since 2020, consistent
-   with a protected high-price home market).
-4. **For possible later variants**: a "destination-free" Option 2 (Gamma from `fe` instead
-   of `price_idx`), or an explicit quality term for fading paths. Both would also need
-   standard errors and shrinkage for thinly traded regions, which are not computed yet.
+A_3h also stores a tonnage-weighted fixed-effects regression of log unit values on
+exporter, HS6-product and destination effects (`fe_all`, `fe_carbon`). No option uses it;
+it serves as a check of what remains in `price_idx`. The ratio `price_idx / fe` shows how
+much of a region's mix-adjusted premium comes from the markets it sells to (e.g. CAZ 1.16
+vs 1.07, as it sells largely into the US market).
 
 #### Averages 2019 to 2023 (REMIND, geometric means)
 
@@ -279,6 +235,35 @@ G, about 1.9) was rejected: that factor is mostly finishing costs and the 2022 m
 boom, and would halve the weight of the carbon price and double the green cost premium for
 every region.
 
+Further switches change Option 2 (all `mix_adjusted` only; cache-key tags in brackets):
+
+- `--price-wedge-path linear_to_<YYYY>` (`-lin<YYYY>`): Gamma_i fades linearly to 1 between
+  the calibration year and YYYY (default `constant`).
+- `--wedge-avg` (`-gavg`): Gamma_i (and G) as the geometric mean of the yearly wedges over
+  PRICE_REF_YEARS (2019-2023), each year with its own production, instead of the calibration
+  year's; P0_i = Gamma_i * c_i at the calibration year.
+- `--wedge-lambda LAMBDA` (`-l<100*LAMBDA>`): keep Gamma_i**LAMBDA in base prices and curves;
+  the rest goes into alpha/theta. 1 is Option 2 (default), 0 is Option 3.
+- `--wedge-benchmark median` (`-gmed`): Gamma_i is divided by its production-weighted
+  median M (weights: mean production over PRICE_REF_YEARS with `--wedge-avg`, else the
+  calibration year's), so the median region gets Gamma = 1 and is priced at its own cost.
+  With China above half of world output, that region is China. All Gammas move by the same
+  factor, so relative base-year prices, alpha and theta are unchanged; only the price
+  level moves (P0_i = Gamma_i * c_i = r_i * c_CHA / r_CHA). The default `mean` keeps
+  mean(Gamma) = 1.
+- `--wedge-form add` (`-add`, "Option 2b"): the projection shifts every technology's curve
+  of region i by a constant instead of multiplying it:
+
+  ```
+  p_e,i,t = c_e,i(q) + m_i(t) + carbon cost        m_i(t) = (Gamma_i(t) - 1) * c_i  (EUR/t)
+  ```
+
+  Base-year prices are the same as with `mult` (at the calibration output both give
+  Gamma_i * c_i). Away from it, the curve keeps its EUR/t slope, and the green-grey cost
+  gap, and so the carbon price at which green becomes competitive, is the same as with cost
+  prices (Option 3).
+  Exponential curves become the internal type `exp_off` (scale * exp(rate * q) + offset).
+
 ### Option 3: `cost` (Steel-IQ cost at observed output)
 
 ```
@@ -319,7 +304,6 @@ because its cost is taken at the top of its capped curve).
 - Curve scaling, wedge paths and the price formulas have unit tests.
 
 ---
-
 ## 3b. Option 2 in detail: mechanics and what the preference parameters capture
 
 ### 3b.1 The demand system that is calibrated
@@ -436,8 +420,8 @@ which cancels out of alpha and theta. (Not exactly: freight is a fixed EUR/t at 
 so its share of the price differs with the level.) The difference is in the projection:
 Option 1 uses the cost curves without Gamma, so in the first projection year every
 region's price drops from W r_i to c_i, and its share changes by about
-(Gamma_i)^(-sigma) relative to the others. That is a smaller version of the original R3
-jump.
+(Gamma_i)^(-sigma) relative to the others. That is a smaller version of the original
+unit-value jump.
 
 **Option 3 is Option 2 with all additive costs multiplied by Gamma_i.** Demand for
 region i's steel is proportional to alpha * p^(-sigma). In projection:
@@ -473,126 +457,7 @@ with Gamma > 1, a given carbon price closes a smaller part of the (scaled) green
 than in Option 3; with Gamma < 1, a larger part. The assumption behind this is that a
 region's market premium applies to all steel it produces, green or grey.
 
-### 3b.6 Worked numbers (2022, REMIND)
-
-| | EUR | USA | MEA |
-|---|---|---|---|
-| Unit value uv_i (EUR/t) | 1,493 | 1,627 | 618 |
-| Mix index (2019-23) | 1.22 | 1.22 | 0.72 |
-| r_i (price index, 2019-23) | 1.23 | 1.31 | 0.92 |
-| Cost c_i (EUR/t) | 570 | 516 | 611 (capped) |
-| Gamma_i | 1.10 | 1.30 | 0.77 |
-| P0_i, Option 2 (EUR/t) | 628 | 671 | 469 |
-| P0_i, Option 3 (EUR/t) | 570 | 516 | 611 |
-
-Reading example, USA vs EUR as suppliers to the same importer: in Option 2 the USA is
-priced (671/628) = 1.07 times EUR, in Option 3 (516/570) = 0.90 times. With sigma = 8 the
-USA's alpha relative to EUR's is (1.07/0.90)^8 = (Gamma_USA / Gamma_EUR)^8, about 3.8 times
-larger in Option 2 than in Option 3: Option 2 says "the USA is expensive and still sells, so buyers value it",
-Option 3 says "the USA is cheap at cost and sells little, so buyers value it less". Both
-reproduce 2022 exactly; they differ in how a carbon price or CBAM changes the picture
-(section 3b.4).
-
-### 3b.7 Derivation: where the Steel-IQ cost c_i cancels
-
-**Step 1: c_i cancels from each region's calibration price.** With
-
-```
-G       = sum_k w_k (r_k / c_k) / sum_k w_k
-Gamma_i = (r_i / c_i) / G
-```
-
-the calibration price is
-
-```
-P0_i = Gamma_i * c_i = (r_i / c_i) / G * c_i = r_i / G
-```
-
-Region i's own cost c_i cancels. The costs enter only through G, one number common to all
-regions (a production-weighted average of r_k / c_k).
-
-**Step 2: the calibration is invariant to a common price factor.** Take any calibration
-price vector P0 and scale it by lambda > 0: P0_i -> lambda P0_i. With delivered prices
-p_ij = P0_i (1 + tc_ij) and ad-valorem trade costs held fixed, every p_ij scales by
-lambda. Then, for importer j:
-
-```
-value shares      s_ij = q_ij p_ij / sum_k q_kj p_kj                       -> unchanged (lambda cancels)
-import price      PM0_j = ( sum_i s_ij p_ij^(sigma-1) )^(1/(sigma-1))       -> lambda * PM0_j
-import composite  QM_j = sum_i q_ij p_ij / PM0_j                            -> lambda / lambda = unchanged
-origin weights    alpha_ij = (q_ij / QM_j) * (p_ij / PM0_j)^sigma           -> (lambda/lambda)^sigma = unchanged
-home bias         theta_j/(1-theta_j) = (qd_j / QM_j) * (pd_j / PM0_j)^sigma_dom
-                  with pd_j = lambda P0_j                                   -> unchanged
-composite price   PDC0_j = (theta pd^(1-sigma_dom) + (1-theta) PM0^(1-sigma_dom))^(1/(1-sigma_dom))
-                                                                            -> lambda * PDC0_j
-composite qty     QDC0_j = (pd_j qd_j + PM0_j QM_j) / PDC0_j                -> unchanged
-```
-
-So alpha, theta and all base quantities depend on P0 only up to a common factor; the price
-levels (PD0, PM0, PDC0) scale with it. Therefore
-
-```
-alpha(Option 2) = alpha(r_i / G) = alpha(r_i) = alpha(W r_i) = alpha(Option 1)
-```
-
-Neither c_i nor G affects the calibrated preferences: they are determined by the relative
-mix-adjusted prices r_i and the observed tonnes alone.
-
-**Caveat: freight.** The calibration rescales the ad-valorem trade costs so that their
-2022 amount in EUR/t is unchanged: p_ij = P0_i + f_ij with f_ij = tc_ij * uv_i, independent
-of P0. Under the scaling, p_ij -> lambda P0_i + f_ij, which is no longer proportional, so
-alpha depends weakly on the level:
-
-```
-d ln alpha_ij / d ln lambda = sigma * ( P0_i / (P0_i + f_ij)  -  (weighted mean of the same ratio over j's suppliers) )
-```
-
-This is non-zero only through differences in the freight share across exporters. At
-Option 2's level (P0 about 500 EUR/t, f about 30 to 100 EUR/t) these shares differ by a
-few percentage points, so the alphas of Options 1 and 2 are close but not identical.
-
-**Step 3: in projection, c_i survives only as a ratio.** The projected producer price is
-
-```
-p_i,t = Gamma_i * c_i,t(q_i,t) + tau_i,t
-      = (r_i / G) * [ c_i,t(q_i,t) / c_i ] + tau_i,t
-      =    P0_i   *        chat_i,t        + tau_i,t
-```
-
-where chat_i,t = c_i,t(q) / c_i is the cost relative to the 2022 calibration point and
-tau collects the additive EUR/t terms (carbon cost; CBAM and rebate are added to the
-delivered price in the same way). So Option 2 is:
-
-> the observed, mix-adjusted relative prices (at the Steel-IQ average level 1/G),
-> moved over time by each region's **proportional** cost change along its own supply curve,
-> plus the carbon-policy costs in EUR/t.
-
-The level of each region's cost curve does not matter, only its shape relative to the
-base point. This is the same idea as calibrating at observed values and projecting
-relative changes ("exact hat algebra", Dekle, Eaton & Kortum 2007), with the carbon costs
-added in levels.
-
-For comparison, in the same notation:
-
-```
-Option 1:  calibrate at W r_i,   project  c_i * chat_i,t + tau      (level and ranking jump in 2025)
-Option 2:  calibrate at r_i / G, project (r_i / G) * chat_i,t + tau
-Option 3:  calibrate at c_i,     project  c_i * chat_i,t + tau
-```
-
-Options 2 and 3 have the same structure and differ only in the base level each region
-starts from: its mix-adjusted market price (r_i / G) or its Steel-IQ cost (c_i). Since a
-common factor cancels and the projected quantities depend on prices relative to each
-other and to tau, this is exactly the "Option 3 = Option 2 with tau scaled by Gamma_i"
-result of section 3b.4:
-
-```
-c_i chat + tau  =  (1/Gamma_i) * ( (r_i/G) chat + Gamma_i tau )
-```
-
-and the factor 1/Gamma_i in front is absorbed by Option 3's alpha (alpha* Gamma_i^(-sigma)).
-
-### 3b.8 Assumptions and limits of Option 2
+### 3b.6 Assumptions and limits of Option 2
 
 - Gamma_i is treated as a price premium that persists (constant path) or fades
   (`linear_to_<YYYY>`). It cannot tell markup, protection, quality and cost-curve error
@@ -624,7 +489,7 @@ and the factor 1/Gamma_i in front is absorbed by Option 3's alpha (alpha* Gamma_
 
 In a quality-augmented CES model (utility over lambda_i * q_i), the calibrated weight is
 alpha_ij = alpha~_ij * lambda_i^(sigma-1) and the relevant price is p_i / lambda_i. Option 3
-leaves lambda inside alpha (quality held constant, path P1 in the review plan); Option 2
+leaves lambda inside alpha (quality held constant); Option 2
 keeps part of the premium as an explicit price wedge, which could be faded out over time.
 
 ### References
@@ -653,9 +518,7 @@ keeps part of the premium as an explicit price wedge, which could be faded out o
 - Silver, M. (2010). The wrongs and rights of unit value indices. *Review of Income and Wealth*, 56(S1), S206–S223.
 - Summers, R. (1973). International price comparisons based upon incomplete data. *Review of Income and Wealth*, 19(1), 1–16.
 
-Page numbers and issue numbers above are from memory and should be checked before
-citing; the Boorstein & Feenstra, Mathiesen & Maestad, Demailly & Quirion and Rao entries
-were verified online.
+Check page and issue numbers against the original before citing.
 
 ---
 
@@ -665,10 +528,10 @@ were verified online.
 
 | Pros | Cons |
 |---|---|
-| Closest to the data: observed prices, only the product mix removed | Does not fix R3: calibration and projection still use different price levels (about 1,000 vs 500 EUR/t) and partly different rankings, so shares still jump in the first projection year |
+| Closest to the data: observed prices, only the product mix removed | Does not remove the mismatch: calibration and projection still use different price levels (about 1,000 vs 500 EUR/t) and partly different rankings, so shares still jump in the first projection year |
 | Transparent, citable decomposition (Boorstein & Feenstra) | Keeps the 2022 market price level, including finishing costs and the margin boom |
 | No dependence on Steel-IQ cost levels in calibration | Additive EUR/t policies (carbon price, CBAM) are judged against a price level the projection never has |
-| Useful as a diagnostic: shows how much of R3 is product mix alone (about half) | |
+| Useful as a diagnostic: shows how much of the unit-value mismatch is product mix alone (about half) | |
 
 ### Option 2: relative mix-adjusted prices with a wedge
 
@@ -684,39 +547,8 @@ were verified online.
 
 | Pros | Cons |
 |---|---|
-| Fixes R3 by construction: calibration and projection use the same prices | Calibration prices are model costs, not observed prices; any error in Steel-IQ's regional cost levels goes into alpha and theta |
+| Removes the mismatch by construction: calibration and projection use the same prices | Calibration prices are model costs, not observed prices; any error in Steel-IQ's regional cost levels goes into alpha and theta |
 | Simplest: no new data input, no wedge | Everything else (product mix, quality, protection, home bias) is held constant in alpha and theta for the whole projection |
 | Standard Armington logic: preferences absorb what costs do not explain | 2026 cost curves evaluated at 2022 output; four regions hit the curve's capacity and are priced at its top (MEA 611 EUR/t, close to its unit value) |
 | Carbon price and CBAM have their full relative weight against production cost | No direct way to let premia fade, except by switching to Option 2 |
 | Less extreme preference parameters (price spread 1.5 instead of 2.7), easier for the solver | Historical validation cannot use it (no historical cost curves) |
-
----
-
-## 6. Results so far (green-grey, PkBudg1000, export-subsidy runs)
-
-Net exports (production minus demand, Mt) and leakage (rest-of-world CO2 increase /
-EU CO2 decrease, against no CO2 price), CBAM basis `tech`:
-
-| 2035 | unit value | Option 1 | Option 2 | Option 3 |
-|---|---|---|---|---|
-| EUR net exports, no CO2 price | +38 | +13 | -9 | -9 |
-| USA net exports, no CO2 price | +34 | +14 | -10 | -10 |
-| MEA net exports, no CO2 price | -89 | -30 | -6 | -6 |
-| Leakage, domestic CO2 price | 51% | 48% | 52% | 51% |
-| Leakage, CBAM | 20% | 7% | -10% | -7% |
-| EUR net exports, CBAM + export subsidy | +63 | +32 | 0 | -2 |
-
-- Options 2 and 3 remove most of the R3 distortion; Option 1 about half.
-- Options 2 and 3 are nearly identical, even with carbon prices.
-- Leakage under a domestic carbon price is robust across bases; the effect of CBAM and the
-  export subsidy depends on the calibration.
-- Full tables: `outputs/output_no_cet/future/compare_calib_price_basis/summary_calib_price_basis.csv`.
-
-## 7. Open points
-
-- **Capacity cap**: decide between capping at the 2026 curve's maximum (current),
-  extrapolating beyond it, or using 2022 capacity.
-- **Option choice**: unless the capacity check changes the picture, Option 3 is the
-  simpler choice with the same results; Option 2 mainly for a fading-premium sensitivity.
-- **Not yet covered**: sensitivity sweeps and the climate club still calibrate at unit
-  values; trade costs are rescaled rather than fixed per tonne.
