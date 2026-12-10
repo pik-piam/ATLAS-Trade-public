@@ -17,7 +17,8 @@ docs/*.pdf
 outputs/ 
 outputs/latex/
 
-#inputs
+#inputs (model inputs come from the data pipeline and are not part of this repo)
+data/model_inputs/
 data/raw_data/
 helper/
 
