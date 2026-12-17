@@ -1,0 +1,78 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ATLAS-Trade"
+version = "0.0.1"
+description = "This package includes a trade model for commodities."
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+license = {file = "LICENSE"}
+authors = [
+  {name = "Philip Horster"},
+  {name = "Xiurong Hu"},
+]
+keywords = ["python", "trade", "energy", "commodities", "climate neutrality", "green value chains", "economics", "modeling"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+]
+
+# dependencies: Install these when a user installs your package
+dependencies = [
+  "gamspy>=1.19.2",
+  "matplotlib>=3.10.8",
+  "numpy>=2.4.2",
+  "pandas>=3.0.1,<4",
+  "scikit-learn>=1.8.0",
+  "scipy",
+  "seaborn>=0.13.2",
+  "openpyxl>=3.1.5",
+  "dvc>=3.67.0,<4",
+  "pyarrow>=18.0.0,<23",
+  "fastparquet>=2023.7.0,<2026",
+]
+
+[project.urls]
+"Homepage" = "https://github.com/pik-piam/ATLAS-Trade-public/"
+"Bug Tracker" = "https://github.com/pik-piam/ATLAS-Trade-public/issues"
+
+[tool.black]
+line-length = 100
+
+[tool.isort]
+profile = "black"
+line_length = 100
+
+[dependency-groups]
+docs = [
+    "mkdocs>=1.6.1",
+    "mkdocs-material>=9.7.1",
+]
+
+dev = [
+    "pytest",
+    "black",
+    "flake8"
+]
+
+[tool.pixi.workspace]
+channels = ["conda-forge"]
+platforms = ["win-64", "linux-64", "osx-64", "osx-arm64"]
+
+[tool.pixi.pypi-dependencies]
+ATLAS-Trade = { path = ".", editable = true }
+
+[tool.pixi.environments]
+default = { solve-group = "default" }
+dev = { features = ["dev"], solve-group = "default" }
+docs = { features = ["docs"], solve-group = "default" }
+
+[tool.pixi.tasks]
+
+[tool.pixi.dependencies]
+python = "3.11.*"
